@@ -16,6 +16,7 @@ import com.fabpulse.lot.dto.LotReport;
 import com.fabpulse.lot.repository.LotRepository;
 import com.fabpulse.lot.repository.LotStepRepository;
 import com.fabpulse.lot.repository.ProcessStepRepository;
+import com.fabpulse.material.service.MaterialRegistry;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -44,17 +45,20 @@ public class LotTracker {
 
 	private final LoanQueryService loanQueryService;
 
+	private final MaterialRegistry materialRegistry;
+
 	private final LotProperties properties;
 
 	private final ApplicationEventPublisher events;
 
 	LotTracker(LotRepository lotRepository, LotStepRepository lotStepRepository,
-			ProcessStepRepository processStepRepository, LoanQueryService loanQueryService, LotProperties properties,
-			ApplicationEventPublisher events) {
+			ProcessStepRepository processStepRepository, LoanQueryService loanQueryService,
+			MaterialRegistry materialRegistry, LotProperties properties, ApplicationEventPublisher events) {
 		this.lotRepository = lotRepository;
 		this.lotStepRepository = lotStepRepository;
 		this.processStepRepository = processStepRepository;
 		this.loanQueryService = loanQueryService;
+		this.materialRegistry = materialRegistry;
 		this.properties = properties;
 		this.events = events;
 	}
@@ -66,9 +70,12 @@ public class LotTracker {
 	/** 第一次看到的批次從回報的步驟開始追蹤。 */
 	public void onStarted(Equipment equipment, LotReport report, Instant at) {
 		ProcessStep step = processStepRepository.findById(report.stepNo()).orElseThrow();
+		// 先鎖原料再鎖批次，順序與停用原料相同，才不會互相等待
+		boolean materialBlocked = materialRegistry.use(report.materialLotId(), at);
 		Lot lot = lotRepository.findForUpdate(report.lotId())
 			.orElseGet(() -> lotRepository.save(new Lot(report.lotId(), report.stepNo(), at)));
-		lotStepRepository.save(new LotStep(lot, report.stepNo(), equipment, report.recipe(), at));
+		lotStepRepository.save(new LotStep(lot, report.stepNo(), equipment, report.recipe(),
+				report.materialLotId(), at));
 		if (!lot.isInProcess()) {
 			log.warn("Lot {} is {} but {} started step {}", lot.getLotCode(), lot.getStatus(),
 					equipment.getEquipmentCode(), report.stepNo());
@@ -82,6 +89,9 @@ public class LotTracker {
 		lot.startStep(report.stepNo(), at);
 		if (mismatch.isPresent()) {
 			lot.hold(HoldReason.MISPROCESS, mismatch.get(), at);
+		}
+		else if (materialBlocked) {
+			lot.hold(HoldReason.MATERIAL_BLOCKED, blockedMessage(report.materialLotId()), at);
 		}
 		else if (deadline != null && at.isAfter(deadline)) {
 			lot.hold(HoldReason.QUEUE_TIME_EXCEEDED, overdueMessage(step), at);
@@ -127,6 +137,15 @@ public class LotTracker {
 		events.publishEvent(LotChanged.from(lot));
 	}
 
+	/** 原料停用時，扣留用過它而且還在產線上的批次。 */
+	public void holdForMaterial(String lotCode, String materialLotId, Instant now) {
+		Lot lot = lotRepository.findForUpdate(lotCode).orElseThrow();
+		if (lot.isInProcess()) {
+			lot.hold(HoldReason.MATERIAL_BLOCKED, blockedMessage(materialLotId), now);
+			events.publishEvent(LotChanged.from(lot));
+		}
+	}
+
 	private static Optional<String> findMismatch(Lot lot, ProcessStep step, Equipment equipment, LotReport report) {
 		int stepNo = report.stepNo();
 		if (lot.getStatus() == LotStatus.PROCESSING) {
@@ -143,6 +162,10 @@ public class LotTracker {
 			return Optional.of("第 %d 步的配方應該是 %s，實際使用 %s".formatted(stepNo, step.getRecipe(), report.recipe()));
 		}
 		return Optional.empty();
+	}
+
+	private static String blockedMessage(String materialLotId) {
+		return "用了停用的原料 " + materialLotId;
 	}
 
 	private static String overdueMessage(ProcessStep step) {

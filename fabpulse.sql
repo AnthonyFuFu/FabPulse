@@ -142,8 +142,8 @@ CREATE TABLE IF NOT EXISTS lot (
                      CHECK (status IN ('WAITING', 'PROCESSING', 'HOLD', 'COMPLETED', 'CLOSED')),
     current_step_no  INTEGER      NOT NULL REFERENCES process_step(step_no),   -- 等待或正在進行的步驟
     queue_deadline   TIMESTAMP WITH TIME ZONE,                                 -- 最晚開始這一步的時間；NULL 代表沒有限制
-    hold_reason      VARCHAR(30)                                               -- 扣留原因：等待超時 / 步驟設備或配方不符 / 太久沒有進度
-                     CHECK (hold_reason IN ('QUEUE_TIME_EXCEEDED', 'MISPROCESS', 'STALLED')),
+    hold_reason      VARCHAR(30)                                               -- 扣留原因：等待超時 / 步驟設備或配方不符 / 太久沒有進度 / 用了停用的原料
+                     CHECK (hold_reason IN ('QUEUE_TIME_EXCEEDED', 'MISPROCESS', 'STALLED', 'MATERIAL_BLOCKED')),
     hold_message     VARCHAR(500),                                             -- 扣留說明
     held_at          TIMESTAMP WITH TIME ZONE,                                 -- 扣留時間
     disposition      VARCHAR(20)                                               -- 判定：重工 / 報廢 / 可以使用
@@ -158,6 +158,15 @@ CREATE TABLE IF NOT EXISTS lot (
 );
 CREATE INDEX IF NOT EXISTS idx_lot_status ON lot (status, last_progress_at DESC);
 
+-- 原料批號表：第一次被設備使用時自動登記；停用後，用過的批次會被扣留
+CREATE TABLE IF NOT EXISTS material_lot (
+    code          VARCHAR(50)  PRIMARY KEY,                                    -- 原料批號
+    first_used_at TIMESTAMP WITH TIME ZONE NOT NULL,                           -- 第一次使用的時間
+    blocked_at    TIMESTAMP WITH TIME ZONE,                                    -- 停用時間；NULL 代表可以使用
+    blocked_by    VARCHAR(100),                                                -- 停用的人員
+    block_reason  VARCHAR(500)                                                 -- 停用原因
+);
+
 -- 批次加工紀錄表：哪個批次、哪一步、在哪台設備、用了什麼配方
 CREATE TABLE IF NOT EXISTS lot_step (
     id           BIGSERIAL PRIMARY KEY,                                        -- 自動遞增主鍵
@@ -166,10 +175,30 @@ CREATE TABLE IF NOT EXISTS lot_step (
     equipment_id BIGINT      NOT NULL REFERENCES equipment(id),                -- 設備
     recipe       VARCHAR(50) NOT NULL,                                         -- 設備回報實際使用的配方
     started_at   TIMESTAMP WITH TIME ZONE NOT NULL,                            -- 開始時間
-    ended_at     TIMESTAMP WITH TIME ZONE                                      -- 完成時間；NULL 代表還沒完成
+    ended_at     TIMESTAMP WITH TIME ZONE,                                     -- 完成時間；NULL 代表還沒完成
+    material_code VARCHAR(50) REFERENCES material_lot(code)                    -- 使用的原料批號；沒有回報原料的步驟是 NULL
 );
+-- 加入原料之前建立的資料庫，補上欄位與扣留原因
+ALTER TABLE lot_step ADD COLUMN IF NOT EXISTS material_code VARCHAR(50) REFERENCES material_lot(code);
+ALTER TABLE lot DROP CONSTRAINT IF EXISTS lot_hold_reason_check;
+ALTER TABLE lot ADD CONSTRAINT lot_hold_reason_check
+    CHECK (hold_reason IN ('QUEUE_TIME_EXCEEDED', 'MISPROCESS', 'STALLED', 'MATERIAL_BLOCKED'));
 CREATE INDEX IF NOT EXISTS idx_lot_step_lot       ON lot_step (lot_id, step_no);
 CREATE INDEX IF NOT EXISTS idx_lot_step_equipment ON lot_step (equipment_id, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_lot_step_material  ON lot_step (material_code);
+
+-- 重工紀錄表：扣留的批次判定重工後，回到曝光重新加工
+CREATE TABLE IF NOT EXISTS lot_rework (
+    id          BIGSERIAL PRIMARY KEY,                                         -- 自動遞增主鍵
+    lot_id      BIGINT       NOT NULL REFERENCES lot(id),                      -- 批次
+    step_no     INTEGER      NOT NULL REFERENCES process_step(step_no),        -- 從第幾步重做
+    hold_reason VARCHAR(30)  NOT NULL,                                         -- 當時的扣留原因
+    held_at     TIMESTAMP WITH TIME ZONE NOT NULL,                             -- 被扣留的時間
+    operator    VARCHAR(100) NOT NULL,                                         -- 判定的人員
+    note        VARCHAR(500) NOT NULL,                                         -- 判定說明
+    reworked_at TIMESTAMP WITH TIME ZONE NOT NULL                              -- 判定時間
+);
+CREATE INDEX IF NOT EXISTS idx_lot_rework ON lot_rework (lot_id, id);
 
 -- ════════════════════════════════════════════════════════════════
 -- 四、部門與設備借用資料表
@@ -508,8 +537,7 @@ CROSS JOIN LATERAL (
 ) t
 LEFT JOIN (VALUES
     -- step_no 是被扣留時等待或正在進行的步驟
-    (17, 'CLOSED', 11, 'QUEUE_TIME_EXCEEDED', '超過 10 分鐘還沒開始第 11 步（閘極氧化）', 'REWORK', 'operator-02', '表面可能已生成原生氧化層，重新清洗'),
-    (41, 'CLOSED', 5, 'QUEUE_TIME_EXCEEDED', '超過 10 分鐘還沒開始第 5 步（淺溝槽蝕刻）', 'REWORK', 'operator-01', '去除光阻後重新曝光'),
+    (17, 'CLOSED', 11, 'QUEUE_TIME_EXCEEDED', '超過 10 分鐘還沒開始第 11 步（閘極氧化）', 'SCRAP', 'operator-02', '表面已生成原生氧化層，閘極氧化層厚度無法保證'),
     (58, 'CLOSED', 14, 'MISPROCESS', '第 14 步的配方應該是 ETCH-GATE，實際使用 ETCH-STI', 'SCRAP', 'operator-03', '閘極蝕刻深度錯誤，無法重工'),
     (83, 'CLOSED', 2, 'QUEUE_TIME_EXCEEDED', '超過 10 分鐘還沒開始第 2 步（墊氧化層成長）', 'USE_AS_IS', 'operator-02', '量測氧化層厚度在規格內'),
     (102, 'CLOSED', 7, 'STALLED', '第 7 步超過 30 分鐘沒有進度，請確認晶圓實際的位置', 'USE_AS_IS', 'operator-01', '晶圓在設備旁等待，已確認數量正確'),
@@ -529,7 +557,9 @@ SELECT l.id, p.step_no, e.id,
 FROM lot l
 JOIN process_step p ON p.step_no < l.current_step_no OR l.status = 'COMPLETED' OR l.hold_reason = 'MISPROCESS' AND p.step_no = l.current_step_no
 CROSS JOIN LATERAL (
-    SELECT l.started_at + ((p.step_no - 1) * 6 + l.id * p.step_no % 3) * INTERVAL '1 minute' AS started_at
+    SELECT l.started_at + ((p.step_no - 1) * 6 + l.id * p.step_no % 3
+                           -- 這一批在第 4 步後重工，後面的步驟往後延
+                           + CASE WHEN l.lot_code = 'DEMO-0041' AND p.step_no > 4 THEN 60 ELSE 0 END) * INTERVAL '1 minute' AS started_at
 ) t
 CROSS JOIN LATERAL (
     SELECT q.id FROM equipment q
@@ -545,6 +575,46 @@ CROSS JOIN LATERAL (
 WHERE l.lot_code LIKE 'DEMO-%'
   AND NOT EXISTS (SELECT 1 FROM lot_step)
 ORDER BY t.started_at;
+
+-- 重工：曝光後太久沒有蝕刻，去除光阻後重新曝光
+WITH rework AS (
+    INSERT INTO lot_rework (lot_id, step_no, hold_reason, held_at, operator, note, reworked_at)
+    SELECT s.lot_id, s.step_no, 'QUEUE_TIME_EXCEEDED', s.ended_at + INTERVAL '11 minutes', 'operator-01', '去除光阻後重新曝光', s.ended_at + INTERVAL '40 minutes'
+    FROM lot_step s JOIN lot l ON l.id = s.lot_id
+    WHERE l.lot_code = 'DEMO-0041' AND l.status = 'COMPLETED' AND s.step_no = 4 AND NOT EXISTS (SELECT 1 FROM lot_rework)
+    RETURNING lot_id, step_no, reworked_at
+)
+INSERT INTO lot_step (lot_id, step_no, equipment_id, recipe, started_at, ended_at)
+SELECT s.lot_id, s.step_no, s.equipment_id, s.recipe, r.reworked_at + INTERVAL '10 minutes', r.reworked_at + INTERVAL '13 minutes'
+FROM rework r JOIN lot_step s ON s.lot_id = r.lot_id AND s.step_no = r.step_no;
+
+-- 光阻：每 8 小時換一個批號；三天前的其中一批後來發現不合格
+INSERT INTO material_lot (code, first_used_at)
+SELECT m.code, min(s.started_at)
+FROM lot_step s
+JOIN lot l ON l.id = s.lot_id AND l.lot_code LIKE 'DEMO-%'
+JOIN process_step p ON p.step_no = s.step_no AND p.equipment_group = 'LITHO'
+CROSS JOIN LATERAL (
+    SELECT 'PR-' || to_char(s.started_at AT TIME ZONE 'UTC', 'YYMMDD') || '-'
+           || (extract(hour FROM s.started_at AT TIME ZONE 'UTC')::INTEGER / 8 + 1) AS code
+) m
+WHERE NOT EXISTS (SELECT 1 FROM material_lot)
+GROUP BY m.code;
+
+UPDATE lot_step s
+SET material_code = m.code
+FROM material_lot m, lot l, process_step p
+WHERE l.id = s.lot_id AND l.lot_code LIKE 'DEMO-%' AND p.step_no = s.step_no AND p.equipment_group = 'LITHO'
+  AND s.material_code IS NULL
+  AND m.code = 'PR-' || to_char(s.started_at AT TIME ZONE 'UTC', 'YYMMDD') || '-'
+               || (extract(hour FROM s.started_at AT TIME ZONE 'UTC')::INTEGER / 8 + 1);
+
+UPDATE material_lot
+SET blocked_at = date_trunc('second', CURRENT_TIMESTAMP) - INTERVAL '2 days', blocked_by = 'operator-03',
+    block_reason = '供應商通知這一批的光阻成分不合格'
+WHERE code = 'PR-' || to_char((CURRENT_TIMESTAMP - INTERVAL '3 days') AT TIME ZONE 'UTC', 'YYMMDD') || '-2'
+  AND NOT EXISTS (SELECT 1 FROM material_lot WHERE blocked_at IS NOT NULL)
+  AND EXISTS (SELECT 1 FROM lot WHERE lot_code LIKE 'DEMO-%' AND last_progress_at = started_at);
 
 -- 依加工紀錄補上批次的完成、扣留與判定時間
 UPDATE lot l

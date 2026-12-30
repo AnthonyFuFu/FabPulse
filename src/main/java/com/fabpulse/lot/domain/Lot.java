@@ -112,6 +112,14 @@ public class Lot {
 		disposedAt = at;
 	}
 
+	/** 回到指定的步驟重新等待；扣留的內容另外保存在 lot_rework。 */
+	public void rework(ProcessStep step, Instant at) {
+		waitFor(step, at);
+		holdReason = null;
+		holdMessage = null;
+		heldAt = null;
+	}
+
 	public boolean isInProcess() {
 		return status == LotStatus.WAITING || status == LotStatus.PROCESSING;
 	}
@@ -138,6 +146,10 @@ public class Lot {
 
 	public HoldReason getHoldReason() {
 		return holdReason;
+	}
+
+	public Instant getHeldAt() {
+		return heldAt;
 	}
 
 	public Instant getLastProgressAt() {

@@ -7,6 +7,7 @@ import com.fabpulse.lot.dto.DisposeLotRequest;
 import com.fabpulse.lot.dto.LotQuery;
 import com.fabpulse.lot.dto.LotResponse;
 import com.fabpulse.lot.dto.LotStepResponse;
+import com.fabpulse.lot.dto.ReworkResponse;
 import com.fabpulse.lot.service.LotService;
 
 import jakarta.validation.Valid;
@@ -41,6 +42,11 @@ public class LotController {
 	@GetMapping("/{lotId}/steps")
 	List<LotStepResponse> steps(@PathVariable String lotId) {
 		return lotService.steps(lotId);
+	}
+
+	@GetMapping("/{lotId}/reworks")
+	List<ReworkResponse> reworks(@PathVariable String lotId) {
+		return lotService.reworks(lotId);
 	}
 
 	@PostMapping("/{lotId}/dispose")

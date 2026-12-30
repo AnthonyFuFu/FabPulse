@@ -6,6 +6,7 @@ import java.util.Map;
 import com.fabpulse.alarm.domain.AlarmStatus;
 import com.fabpulse.alarm.domain.AlarmType;
 import com.fabpulse.equipment.domain.EquipmentStatus;
+import com.fabpulse.lot.domain.LotStatus;
 
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -17,7 +18,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-/** 目前的設備狀態與未解除警報數；定期從資料庫更新，不讓 Prometheus 每次抓取都查詢資料庫。 */
+/** 目前的設備狀態、未解除警報數與在製批次；定期從資料庫更新，不讓 Prometheus 每次抓取都查詢資料庫。 */
 @Component
 class CurrentStateMetrics {
 
@@ -27,6 +28,8 @@ class CurrentStateMetrics {
 			SELECT current_status AS name, count(*) AS total FROM equipment GROUP BY current_status
 			UNION ALL
 			SELECT alarm_type || '/' || status, count(*) FROM alarm WHERE status <> 'RESOLVED' GROUP BY alarm_type, status
+			UNION ALL
+			SELECT 'LOT/' || status, count(*) FROM lot WHERE status IN ('WAITING', 'PROCESSING', 'HOLD') GROUP BY status
 			""";
 
 	private final JdbcClient jdbc;
@@ -50,6 +53,12 @@ class CurrentStateMetrics {
 					.tag("status", status.name())
 					.register(registry);
 			}
+		}
+		for (LotStatus status : new LotStatus[] { LotStatus.WAITING, LotStatus.PROCESSING, LotStatus.HOLD }) {
+			Gauge.builder("fabpulse.lots.in.process", () -> count("LOT/" + status))
+				.description("還在產線上的批次")
+				.tag("status", status.name())
+				.register(registry);
 		}
 	}
 

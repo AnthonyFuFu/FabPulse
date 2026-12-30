@@ -153,7 +153,7 @@ class LoanFlowTest {
 			.andExpect(jsonPath("$.status").value("HOLD"))
 			.andExpect(jsonPath("$.holdMessage").value("ETCH-01 借給研發部，還沒通過驗證歸還，不能加工生產批次"));
 
-		jdbc.sql("TRUNCATE lot, lot_step").update();
+		jdbc.sql("TRUNCATE lot, lot_step, lot_rework").update();
 		jdbc.sql("UPDATE equipment_loan SET status = 'RETURNED', returned_at = now() - INTERVAL '1 hour'").update();
 		lotEvent("LOT_STARTED", "ETCH-01");
 		mvc.perform(get("/api/v1/lots/LOT-1")).andExpect(jsonPath("$.status").value("PROCESSING"));

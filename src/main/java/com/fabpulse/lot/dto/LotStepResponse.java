@@ -10,6 +10,7 @@ public record LotStepResponse(
 		Integer maxQueueMinutes,
 		String equipmentId,
 		String usedRecipe,
+		String materialLotId,
 		Instant startedAt,
 		Instant endedAt,
 		Long waitedSeconds) {

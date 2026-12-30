@@ -13,6 +13,7 @@ import jakarta.validation.constraints.Size;
 public record LotQuery(
 		List<LotStatus> status,
 		@Size(max = 50) String equipmentId,
+		@Size(max = 50) String materialLotId,
 		@Size(max = 50) String keyword,
 		Instant from,
 		Instant to,

@@ -22,6 +22,7 @@ import com.fabpulse.lot.dto.DisposeLotRequest;
 import com.fabpulse.lot.dto.LotQuery;
 import com.fabpulse.lot.dto.LotResponse;
 import com.fabpulse.lot.dto.LotStepResponse;
+import com.fabpulse.lot.dto.ReworkResponse;
 import com.fabpulse.lot.repository.LotRepository;
 
 import org.springframework.context.ApplicationEventPublisher;
@@ -36,7 +37,8 @@ import org.springframework.util.StringUtils;
 public class LotService {
 
 	private static final String SELECT_LOT = """
-			SELECT l.*, p.name AS step_name, (SELECT count(*) FROM process_step) AS total_steps
+			SELECT l.*, p.name AS step_name, (SELECT count(*) FROM process_step) AS total_steps,
+			       (SELECT count(*) FROM lot_rework r WHERE r.lot_id = l.id) AS rework_count
 			FROM lot l JOIN process_step p ON p.step_no = l.current_step_no
 			""";
 
@@ -49,14 +51,17 @@ public class LotService {
 
 	private final LotRepository lotRepository;
 
+	private final ReworkRoute reworkRoute;
+
 	private final JdbcClient jdbc;
 
 	private final Clock clock;
 
 	private final ApplicationEventPublisher events;
 
-	public LotService(LotRepository lotRepository, JdbcClient jdbc, Clock clock, ApplicationEventPublisher events) {
+	public LotService(LotRepository lotRepository, ReworkRoute reworkRoute, JdbcClient jdbc, Clock clock, ApplicationEventPublisher events) {
 		this.lotRepository = lotRepository;
+		this.reworkRoute = reworkRoute;
 		this.jdbc = jdbc;
 		this.clock = clock;
 		this.events = events;
@@ -90,7 +95,7 @@ public class LotService {
 	public List<LotStepResponse> steps(String lotCode) {
 		get(lotCode);
 		return jdbc.sql("""
-				SELECT p.*, e.equipment_code, s.recipe AS used_recipe, s.started_at, s.ended_at, s.waited_seconds
+				SELECT p.*, e.equipment_code, s.recipe AS used_recipe, s.material_code, s.started_at, s.ended_at, s.waited_seconds
 				FROM process_step p
 				LEFT JOIN (
 				    SELECT s.*, extract(epoch FROM s.started_at - lag(s.ended_at) OVER (ORDER BY s.started_at, s.id))::bigint
@@ -99,13 +104,28 @@ public class LotService {
 				    WHERE l.lot_code = :lotCode
 				) s ON s.step_no = p.step_no
 				LEFT JOIN equipment e ON e.id = s.equipment_id
-				ORDER BY p.step_no, s.started_at
+				ORDER BY p.step_no, s.started_at, s.id
 				""")
 			.param("lotCode", lotCode)
 			.query((row, number) -> new LotStepResponse(row.getInt("step_no"), row.getString("name"),
 					row.getString("recipe"), row.getObject("max_queue_minutes", Integer.class),
-					row.getString("equipment_code"), row.getString("used_recipe"), instant(row, "started_at"),
-					instant(row, "ended_at"), row.getObject("waited_seconds", Long.class)))
+					row.getString("equipment_code"), row.getString("used_recipe"),
+					row.getString("material_code"), instant(row, "started_at"), instant(row, "ended_at"), row.getObject("waited_seconds", Long.class)))
+			.list();
+	}
+
+	@Transactional(readOnly = true)
+	public List<ReworkResponse> reworks(String lotCode) {
+		get(lotCode);
+		return jdbc.sql("""
+				SELECT r.*, p.name FROM lot_rework r
+				JOIN lot l ON l.id = r.lot_id JOIN process_step p ON p.step_no = r.step_no
+				WHERE l.lot_code = :lotCode ORDER BY r.id
+				""")
+			.param("lotCode", lotCode)
+			.query((row, number) -> new ReworkResponse(row.getInt("step_no"), row.getString("name"),
+					HoldReason.valueOf(row.getString("hold_reason")), row.getString("operator"), row.getString("note"),
+					instant(row, "reworked_at")))
 			.list();
 	}
 
@@ -116,7 +136,14 @@ public class LotService {
 			throw new ConflictException(
 					lot.getStatus() == LotStatus.CLOSED ? "這個批次已經判定過了。" : "這個批次沒有被扣留，不需要判定。");
 		}
-		lot.dispose(request.disposition(), request.disposedBy().strip(), request.note().strip(), clock.instant());
+		String operator = request.disposedBy().strip();
+		String note = request.note().strip();
+		if (request.disposition() == Disposition.REWORK) {
+			reworkRoute.sendBack(lot, operator, note, clock.instant());
+		}
+		else {
+			lot.dispose(request.disposition(), operator, note, clock.instant());
+		}
 		events.publishEvent(LotChanged.from(lot));
 	}
 
@@ -130,6 +157,10 @@ public class LotService {
 		if (StringUtils.hasText(query.keyword())) {
 			where.append(" AND position(upper(:keyword) IN upper(l.lot_code)) > 0");
 			params.put("keyword", query.keyword().strip());
+		}
+		if (StringUtils.hasText(query.materialLotId())) {
+			where.append(" AND EXISTS (SELECT 1 FROM lot_step m WHERE m.lot_id = l.id AND m.material_code = :materialLotId)");
+			params.put("materialLotId", query.materialLotId().strip());
 		}
 		boolean byEquipment = StringUtils.hasText(query.equipmentId());
 		if (byEquipment) {
@@ -157,7 +188,8 @@ public class LotService {
 				optional(HoldReason.class, row.getString("hold_reason")), row.getString("hold_message"),
 				instant(row, "held_at"), optional(Disposition.class, row.getString("disposition")),
 				row.getString("disposed_by"), instant(row, "disposed_at"), row.getString("disposition_note"),
-				instant(row, "started_at"), instant(row, "last_progress_at"), instant(row, "completed_at"));
+				instant(row, "started_at"), instant(row, "last_progress_at"), instant(row, "completed_at"),
+				row.getInt("rework_count"));
 	}
 
 	private static <E extends Enum<E>> E optional(Class<E> type, String name) {

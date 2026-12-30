@@ -7,6 +7,8 @@ public enum HoldReason {
 	/** 步驟、設備或配方與製程流程不符。 */
 	MISPROCESS,
 	/** 太久沒有進度，系統紀錄可能與現場不一致。 */
-	STALLED
+	STALLED,
+	/** 用了已經停用的原料。 */
+	MATERIAL_BLOCKED
 
 }

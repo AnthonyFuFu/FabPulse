@@ -97,11 +97,52 @@ class DatabaseScriptTest {
 				           lag(s.step_no, 1, 0) OVER w AS previous_step, lag(s.ended_at) OVER w AS previous_end
 				    FROM lot_step s JOIN lot l ON l.id = s.lot_id JOIN process_step p ON p.step_no = s.step_no
 				    JOIN equipment e ON e.id = s.equipment_id
-				    WINDOW w AS (PARTITION BY s.lot_id ORDER BY s.step_no)) t
-				WHERE step_no <> previous_step + 1 OR started_at <= previous_end
+				    WINDOW w AS (PARTITION BY s.lot_id ORDER BY s.started_at)) t
+				WHERE (step_no <> previous_step + 1 AND NOT EXISTS (
+				          SELECT 1 FROM lot_rework r
+				          WHERE r.lot_id = t.lot_id AND r.step_no = t.step_no AND r.reworked_at BETWEEN t.previous_end AND t.started_at))
+				   OR started_at <= previous_end
 				   OR equipment_code NOT LIKE equipment_group || '-%'
 				   OR started_at > previous_end + max_queue_minutes * INTERVAL '1 minute'
 				""")).isZero();
+	}
+
+	@Test
+	void demoMaterialsCoverEveryExposureAndOneIsBlocked() {
+		assertThat(count("""
+				SELECT count(*) FROM lot_step s JOIN process_step p ON p.step_no = s.step_no
+				WHERE (p.equipment_group = 'LITHO') <> (s.material_code IS NOT NULL)
+				""")).isZero();
+		assertThat(count("SELECT count(*) FROM material_lot WHERE blocked_at IS NOT NULL")).isEqualTo(1);
+		// 停用之後就沒有批次再用這一批
+		assertThat(count("""
+				SELECT count(*) FROM lot_step s JOIN material_lot m ON m.code = s.material_code
+				WHERE s.started_at > m.blocked_at
+				""")).isZero();
+		assertThat(count("""
+				SELECT count(DISTINCT s.lot_id) FROM lot_step s JOIN material_lot m ON m.code = s.material_code
+				WHERE m.blocked_at IS NOT NULL
+				""")).isPositive();
+	}
+
+	@Test
+	void olderDatabaseIsUpgraded() throws Exception {
+		jdbc.sql("DROP TABLE lot_rework").update();
+		jdbc.sql("ALTER TABLE lot_step DROP COLUMN material_code").update();
+		jdbc.sql("DROP TABLE material_lot").update();
+		jdbc.sql("ALTER TABLE lot DROP CONSTRAINT lot_hold_reason_check").update();
+		jdbc.sql("""
+				ALTER TABLE lot ADD CONSTRAINT lot_hold_reason_check
+				CHECK (hold_reason IN ('QUEUE_TIME_EXCEEDED', 'MISPROCESS', 'STALLED'))
+				""").update();
+		long lots = count("SELECT count(*) FROM lot");
+
+		runScript();
+
+		assertThat(count("SELECT count(*) FROM lot")).isEqualTo(lots);
+		// 示範批次補上光阻批號
+		assertThat(count("SELECT count(*) FROM material_lot")).isPositive();
+		assertThat(jdbc.sql("UPDATE lot SET hold_reason = 'MATERIAL_BLOCKED' WHERE status = 'HOLD'").update()).isPositive();
 	}
 
 	@Test
@@ -139,7 +180,7 @@ class DatabaseScriptTest {
 
 	@Test
 	void demoDataIsNotAddedOnceEquipmentHasReported() throws Exception {
-		jdbc.sql("TRUNCATE alarm, equipment_status_history, equipment_event, lot, lot_step, equipment_loan, equipment_loan_log").update();
+		jdbc.sql("TRUNCATE alarm, equipment_status_history, equipment_event, lot, lot_step, lot_rework, material_lot, equipment_loan, equipment_loan_log").update();
 		jdbc.sql("""
 				INSERT INTO equipment_event (event_id, equipment_id, line_id, event_type, occurred_at, received_at, sequence, payload_json)
 				SELECT 'real-1', id, line_id, 'HEARTBEAT', now(), now(), 1, '{}' FROM equipment WHERE equipment_code = 'ETCH-01'
@@ -147,14 +188,15 @@ class DatabaseScriptTest {
 
 		runScript();
 
-		assertThat(rowCounts()).containsExactly(16L, 1L, 0L, 0L, 0L, 0L, 0L, 0L);
+		assertThat(rowCounts()).containsExactly(16L, 1L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L);
 	}
 
 	private List<Long> rowCounts() {
 		return List.of(count("SELECT count(*) FROM equipment"), count("SELECT count(*) FROM equipment_event"),
 				count("SELECT count(*) FROM equipment_status_history"), count("SELECT count(*) FROM alarm"), count("SELECT count(*) FROM lot"),
 				count("SELECT count(*) FROM lot_step"), count("SELECT count(*) FROM equipment_loan"),
-				count("SELECT count(*) FROM equipment_loan_log"));
+				count("SELECT count(*) FROM equipment_loan_log"), count("SELECT count(*) FROM lot_rework"),
+				count("SELECT count(*) FROM material_lot"));
 	}
 
 	private long count(String sql) {

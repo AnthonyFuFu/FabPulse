@@ -2,6 +2,7 @@ package com.fabpulse.lot;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -32,7 +33,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.support.TransactionTemplate;
 
-/** 批次依製程流程前進，以及三種扣留情況。 */
+/** 批次依製程流程前進，扣留的原因，以及重工。 */
 @IntegrationTest
 class LotFlowTest {
 
@@ -212,6 +213,110 @@ class LotFlowTest {
 		mvc.perform(get("/api/v1/alarms").param("alarmType", "PROCESS_OUT_OF_CONTROL"))
 			.andExpect(jsonPath("$.totalItems").value(1))
 			.andExpect(jsonPath("$.items[0].message").value("溫度 68.7，管制界限 61.4～68.6"));
+	}
+
+	@Test
+	void blockedMaterialHoldsLotsOnTheLineButNotFinishedOnes() throws Exception {
+		expose("LOT-A", 4, "PR-1", 0);
+		expose("LOT-B", 4, "PR-2", 4);
+		expose("LOT-C", 4, "PR-1", 8);
+		jdbc.sql("UPDATE lot SET status = 'COMPLETED', completed_at = now() WHERE lot_code = 'LOT-C'").update();
+
+		block("PR-1").andExpect(status().isOk())
+			.andExpect(jsonPath("$.blockedBy").value("operator-01"))
+			.andExpect(jsonPath("$.lotCount").value(2))
+			.andExpect(jsonPath("$.unfinishedLotCount").value(1));
+
+		mvc.perform(get("/api/v1/lots").param("status", "HOLD"))
+			.andExpect(jsonPath("$.items[*].lotId", contains("LOT-A")))
+			.andExpect(jsonPath("$.items[0].holdReason").value("MATERIAL_BLOCKED"));
+		mvc.perform(get("/api/v1/lots").param("materialLotId", "PR-1"))
+			.andExpect(jsonPath("$.items[*].lotId", containsInAnyOrder("LOT-A", "LOT-C")));
+		mvc.perform(get("/api/v1/materials").param("blocked", "true"))
+			.andExpect(jsonPath("$.items[*].materialLotId", contains("PR-1")));
+
+		// 停用之後才開始使用的批次也要扣留
+		expose("LOT-1", 4, "PR-1", 12);
+		expectHold("MATERIAL_BLOCKED", "PR-1");
+
+		block("PR-1").andExpect(status().isConflict());
+		block("NOPE").andExpect(status().isNotFound());
+	}
+
+	@Test
+	void reworkedLotIsExposedAgainAndMovesOn() throws Exception {
+		expose("LOT-1", 4, "PR-1", 0);
+		block("PR-1");
+		rework().andExpect(status().isOk())
+			.andExpect(jsonPath("$.status").value("WAITING"))
+			.andExpect(jsonPath("$.currentStepNo").value(4))
+			.andExpect(jsonPath("$.holdReason").value((Object) null))
+			.andExpect(jsonPath("$.reworkCount").value(1));
+		mvc.perform(get(LOT_URL + "/reworks"))
+			.andExpect(jsonPath("$[0].holdReason").value("MATERIAL_BLOCKED"))
+			.andExpect(jsonPath("$[0].operator").value("operator-01"));
+
+		expose("LOT-1", 4, "PR-2", 12);
+		started("ETCH-01", 5, "ETCH-STI", 16);
+		mvc.perform(get(LOT_URL)).andExpect(jsonPath("$.status").value("PROCESSING"));
+		mvc.perform(get(LOT_URL + "/steps"))
+			.andExpect(jsonPath("$[?(@.stepNo == 4)].materialLotId", contains("PR-1", "PR-2")));
+	}
+
+	@Test
+	void wrongExposureCanBeReworkedWhileStillOnTheEquipment() throws Exception {
+		started("LITHO-01", 4, "LITHO-WELL", 0);
+		expectHold("MISPROCESS", "LITHO-WELL");
+
+		rework().andExpect(jsonPath("$.status").value("WAITING")).andExpect(jsonPath("$.currentStepNo").value(4));
+
+		// 第一次曝光的完成訊息晚到，不能當成重做完成
+		completed("LITHO-01", 4, "LITHO-WELL", 3);
+		mvc.perform(get(LOT_URL)).andExpect(jsonPath("$.currentStepNo").value(4));
+	}
+
+	@Test
+	void lotCannotBeReworkedOnceEtched() throws Exception {
+		started("ETCH-01", 5, "ETCH-GATE", 0);
+		rework().andExpect(status().isConflict());
+		mvc.perform(get(LOT_URL)).andExpect(jsonPath("$.status").value("HOLD"));
+	}
+
+	@Test
+	void lotCannotBeReworkedWhenAnEarlierLayerUsedBlockedMaterial() throws Exception {
+		expose("LOT-1", 4, "PR-1", 0);
+		jdbc.sql("UPDATE lot SET current_step_no = 8 WHERE lot_code = 'LOT-1'").update();
+		expose("LOT-1", 8, "PR-2", 5);
+		block("PR-1");
+		expectHold("MATERIAL_BLOCKED", "PR-1");
+		rework().andExpect(status().isConflict());
+	}
+
+	@Test
+	void malformedMaterialIsRejected() {
+		assertThat(send("LOT_STARTED", "LITHO-01",
+				"{\"lotId\":\"LOT-1\",\"stepNo\":4,\"recipe\":\"LITHO-STI\",\"materialLotId\":7}", 0))
+			.isEqualTo(IngestionResult.REJECTED);
+	}
+
+	private void expose(String lotId, int stepNo, String materialLotId, double minute) {
+		String recipe = jdbc.sql("SELECT recipe FROM process_step WHERE step_no = ?")
+			.param(stepNo)
+			.query(String.class)
+			.single();
+		String data = "{\"lotId\":\"%s\",\"stepNo\":%d,\"recipe\":\"%s\",\"materialLotId\":\"%s\"}".formatted(lotId, stepNo,
+				recipe, materialLotId);
+		assertThat(send("LOT_STARTED", "LITHO-01", data, minute)).isEqualTo(IngestionResult.STORED);
+		assertThat(send("LOT_COMPLETED", "LITHO-01", data, minute + 3)).isEqualTo(IngestionResult.STORED);
+	}
+
+	private ResultActions block(String materialLotId) throws Exception {
+		return mvc.perform(post("/api/v1/materials/{id}/block", materialLotId).contentType(MediaType.APPLICATION_JSON)
+			.content("{\"blockedBy\":\"operator-01\",\"reason\":\"供應商通知\"}"));
+	}
+
+	private ResultActions rework() throws Exception {
+		return dispose("{\"disposition\":\"REWORK\",\"disposedBy\":\"operator-01\",\"note\":\"去除光阻\"}");
 	}
 
 	private void started(String equipmentId, int stepNo, String recipe, double minute) {

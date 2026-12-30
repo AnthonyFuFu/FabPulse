@@ -78,15 +78,17 @@ FabPulse 分成四個專案：
 
 ### 批次與扣留
 
-批次（25 片晶圓）依 `process_step` 的 16 步前進，設備以 `LOT_STARTED`、`LOT_COMPLETED` 事件回報，`data` 包含 `lotId`、`stepNo`、`recipe`。發現下列情況時扣留：
+批次（25 片晶圓）依 `process_step` 的 16 步前進，設備以 `LOT_STARTED`、`LOT_COMPLETED` 事件回報，`data` 包含 `lotId`、`stepNo`、`recipe`，曝光步驟另外包含光阻批號 `materialLotId`。發現下列情況時扣留：
 
 | 扣留原因 | 條件 |
 |---|---|
 | `QUEUE_TIME_EXCEEDED` | 上一步完成後，超過製程允許的時間還沒開始下一步 |
+| `MATERIAL_BLOCKED` | 用了停用的原料，包含停用之前就用過、還在生產的批次 |
 | `MISPROCESS` | 步驟順序、設備種類或配方與流程不符，或上一步沒有完成的紀錄 |
 | `STALLED` | 超過 30 分鐘沒有任何進度 |
 
-- 狀態是 `WAITING`、`PROCESSING` 交替到 `COMPLETED`；被扣留時是 `HOLD`，由人員判定重工、報廢或可以使用後變成 `CLOSED`。
+- 狀態是 `WAITING`、`PROCESSING` 交替到 `COMPLETED`；被扣留時是 `HOLD`，由人員判定。報廢或可以使用後變成 `CLOSED`；重工則回到曝光步驟，變回 `WAITING`。
+- 只有剛曝光完、還沒進行下一步，而且之前的步驟沒有用過停用原料的批次可以重工，其他情況回 409。
 - 判定只留下紀錄，不會派工或控制設備。
 - 門檻在 `application.yml` 的 `fabpulse.lot` 與 `fabpulse.alarm.control-limits`；每一步的時限在 `process_step`。
 - 每一項的文獻依據，以及還沒有做的部分，見 [docs/fab-scenarios.md](docs/fab-scenarios.md)。
@@ -118,6 +120,8 @@ FabPulse 分成四個專案：
 
 ## 監控
 
+分成兩個地方：工廠的狀況（設備、產出、扣留與警報）看網站的「監控」頁；程式的狀況（回應時間、記憶體、資料庫連線、MQTT）看 Grafana。
+
 本機的 Prometheus 與 Grafana 由 [ApplicationDelivery](https://github.com/AnthonyFuFu/ApplicationDelivery/tree/master/applications/fabpulse) 啟動，儀表板也放在那裡。
 
 | 指標 | 說明 |
@@ -133,6 +137,7 @@ FabPulse 分成四個專案：
 | `fabpulse_equipment_status_changes_total` | 設備改變成各狀態的次數 |
 | `fabpulse_open_alarms` | 還沒解除的警報數，依 `type` 與 `status` 分類 |
 | `fabpulse_alarms_raised_total` | 建立的警報，依 `type` 分類 |
+| `fabpulse_lots_in_process` | 還在產線上的批次數，依 `status` 分類 |
 | `fabpulse_lots_held_total` | 被扣留的批次，依 `reason` 分類 |
 | `fabpulse_stream_connections` | 目前的即時推送連線數 |
 
@@ -155,7 +160,7 @@ FabPulse 分成四個專案：
 
 ## 部署
 
-網址：https://fabpulse.anthonyfu.duckdns.org 。還沒有登入功能，所以對外只能查看，不能處理警報、判定批次或借用設備。
+網址：https://fabpulse.anthonyfu.duckdns.org 。還沒有登入功能，所以對外只能查看，不能處理警報、判定批次、停用原料或借用設備。
 
 GitHub Actions 執行測試、檢查相依套件、建置 Image，並在 `master` 建立版本 tag `1.0.N`。Kubernetes 設定集中在 [ApplicationDelivery](https://github.com/AnthonyFuFu/ApplicationDelivery/tree/master/applications/fabpulse)，由 Argo CD 同步。
 
@@ -178,7 +183,7 @@ psql -U postgres -d fabpulse -v ON_ERROR_STOP=1 -f fabpulse.sql
 
 假資料的時間以執行當下往回推算。想要重新產生，先停止後端，執行 `dropdb -U postgres fabpulse`，再照上面的步驟做一次。
 
-修改資料表時，直接改 `fabpulse.sql`，已經在使用的資料庫要另外執行對應的 `ALTER TABLE`。加入批次功能之前建立的資料庫，因為事件與警報的種類有增加，請重新建立。加入借用功能只新增資料表，再執行一次整份檔案即可；已經有事件的資料庫不會加入借用的假資料。
+修改資料表時，直接改 `fabpulse.sql`，已經在使用的資料庫要另外執行對應的 `ALTER TABLE`。加入批次功能之前建立的資料庫，因為事件與警報的種類有增加，請重新建立。加入借用、原料與重工功能時，再執行一次整份檔案即可，會補上新的資料表與欄位；已經有事件的資料庫不會加入借用的假資料。
 
 ### 2. 選擇環境
 
@@ -249,8 +254,13 @@ psql -U postgres -d fabpulse -c "SELECT received_at, reason, detail FROM rejecte
 | GET | `/api/v1/lots/{lotId}` | 單一批次 |
 | GET | `/api/v1/lots/{lotId}/steps` | 完整流程，以及每一步實際的設備、配方與等待時間 |
 | POST | `/api/v1/lots/{lotId}/dispose` | 判定扣留的批次，內容為 `{"disposition": "REWORK", "disposedBy": "operator-01", "note": "判定說明"}` |
+| GET | `/api/v1/monitoring` | 最近幾小時（`hours`，1 到 24）全部設備的狀態時間軸，以及各時段的產出、扣留與警報 |
 | GET | `/api/v1/wip` | 在製品數量、各站負荷、生產週期、趨勢與投片建議 |
 | GET | `/api/v1/departments` | 部門清單 |
+| GET | `/api/v1/lots/{lotId}/reworks` | 重工紀錄 |
+| GET | `/api/v1/materials` | 原料批號清單，可用 `blocked`（`true` 或 `false`）與 `keyword` 篩選 |
+| GET | `/api/v1/materials/{materialLotId}` | 單一原料批號，以及用過它的批次數 |
+| POST | `/api/v1/materials/{materialLotId}/block` | 停用原料並扣留受影響的批次，內容為 `{"blockedBy": "operator-01", "reason": "停用原因"}` |
 | GET | `/api/v1/loans` | 借用清單 |
 | GET | `/api/v1/loans/{loanId}` | 單一借用 |
 | GET | `/api/v1/loans/{loanId}/logs` | 借用的操作紀錄 |
@@ -291,6 +301,7 @@ psql -U postgres -d fabpulse -c "SELECT received_at, reason, detail FROM rejecte
 |---|---|
 | `status` | `WAITING`、`PROCESSING`、`HOLD`、`COMPLETED`、`CLOSED`，可用逗號填多個 |
 | `equipmentId` | 曾經在這台設備加工的批次 |
+| `materialLotId` | 用過這批原料的批次 |
 | `keyword` | 比對批次編號，不分大小寫 |
 | `from`、`to` | 有填 `equipmentId` 時是在這台設備加工的時間，沒有填時是投片時間 |
 | `page`、`size` | 與設備清單相同 |

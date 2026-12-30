@@ -151,6 +151,29 @@ class StatisticsApiTest {
 	}
 
 	@Test
+	void monitoringShowsEveryEquipmentAndCountsPerInterval() throws Exception {
+		history("UNKNOWN", "RUN", 0, null);
+		alarm("EQUIPMENT_DOWN", "OPEN", 5, null);
+		alarm("EVENT_DELAYED", "OPEN", 59, null);
+		alarm("STATUS_FLAPPING", "OPEN", 60, null);
+		lot(10, 70);
+
+		mvc.perform(get("/api/v1/monitoring"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.intervalSeconds").value(3600))
+			.andExpect(jsonPath("$.equipment", hasSize(16)))
+			.andExpect(jsonPath("$.equipment[?(@.equipmentId == 'ETCH-01')].segments[*].status", contains("UNKNOWN", "RUN")))
+			.andExpect(jsonPath("$.equipment[?(@.equipmentId == 'CVD-01')].segments[*].status", contains("UNKNOWN")))
+			.andExpect(jsonPath("$.intervals[?(@.time == '" + at(0) + "')].alarms", contains(2)))
+			.andExpect(jsonPath("$.intervals[?(@.time == '" + at(60) + "')].alarms", contains(1)))
+			.andExpect(jsonPath("$.intervals[?(@.time == '" + at(0) + "')].heldLots", contains(1)))
+			.andExpect(jsonPath("$.intervals[?(@.time == '" + at(60) + "')].completedLots", contains(1)));
+
+		mvc.perform(get("/api/v1/monitoring").param("hours", "1")).andExpect(jsonPath("$.intervalSeconds").value(120));
+		mvc.perform(get("/api/v1/monitoring").param("hours", "25")).andExpect(status().isBadRequest());
+	}
+
+	@Test
 	void equipmentListShowsUnresolvedAlarmsAndLines() throws Exception {
 		alarm("EQUIPMENT_DOWN", "ACKNOWLEDGED", 0, 1);
 		alarm("EVENT_DELAYED", "OPEN", 0, null);
@@ -193,6 +216,17 @@ class StatisticsApiTest {
 			.param("from", utc(at(fromMinute)))
 			.param("to", toMinute == null ? null : at(toMinute).toString())
 			.update();
+	}
+
+	/** 扣留後重工，最後完成的批次。 */
+	private void lot(int heldMinute, int completedMinute) {
+		jdbc.sql("""
+				WITH done AS (
+				    INSERT INTO lot (lot_code, status, current_step_no, started_at, last_progress_at, completed_at)
+				    VALUES ('LOT-1', 'COMPLETED', 16, :held, :completed, :completed) RETURNING id)
+				INSERT INTO lot_rework (lot_id, step_no, hold_reason, held_at, operator, note, reworked_at)
+				SELECT id, 4, 'STALLED', :held, 'a', 'b', :completed FROM done
+				""").param("held", utc(at(heldMinute))).param("completed", utc(at(completedMinute))).update();
 	}
 
 	private void alarm(String type, String status, int openedMinute, Integer acknowledgedMinute) {

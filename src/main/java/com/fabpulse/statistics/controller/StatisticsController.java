@@ -3,12 +3,15 @@ package com.fabpulse.statistics.controller;
 import com.fabpulse.statistics.dto.DashboardResponse;
 import com.fabpulse.statistics.dto.EquipmentMetricsResponse;
 import com.fabpulse.statistics.dto.LoanUsageResponse;
+import com.fabpulse.statistics.dto.MonitoringQuery;
+import com.fabpulse.statistics.dto.MonitoringResponse;
 import com.fabpulse.statistics.dto.ReadingsResponse;
 import com.fabpulse.statistics.dto.TimeRangeQuery;
 import com.fabpulse.statistics.dto.WipResponse;
 import com.fabpulse.statistics.service.DashboardService;
 import com.fabpulse.statistics.service.EquipmentStatisticsService;
 import com.fabpulse.statistics.service.LoanUsageService;
+import com.fabpulse.statistics.service.MonitoringService;
 import com.fabpulse.statistics.service.WipService;
 
 import jakarta.validation.Valid;
@@ -30,18 +33,26 @@ public class StatisticsController {
 
 	private final LoanUsageService loanUsageService;
 
+	private final MonitoringService monitoringService;
+
 	public StatisticsController(DashboardService dashboardService,
 			EquipmentStatisticsService equipmentStatisticsService, WipService wipService,
-			LoanUsageService loanUsageService) {
+			LoanUsageService loanUsageService, MonitoringService monitoringService) {
 		this.dashboardService = dashboardService;
 		this.equipmentStatisticsService = equipmentStatisticsService;
 		this.wipService = wipService;
 		this.loanUsageService = loanUsageService;
+		this.monitoringService = monitoringService;
 	}
 
 	@GetMapping("/dashboard")
 	DashboardResponse dashboard() {
 		return dashboardService.summary();
+	}
+
+	@GetMapping("/monitoring")
+	MonitoringResponse monitoring(@Valid MonitoringQuery query) {
+		return monitoringService.summary(query);
 	}
 
 	@GetMapping("/wip")

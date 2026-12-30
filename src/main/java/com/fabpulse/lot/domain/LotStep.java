@@ -38,6 +38,10 @@ public class LotStep {
 	@Column(nullable = false, length = 50)
 	private String recipe;
 
+	/** 使用的原料批號；沒有回報原料時是 null。 */
+	@Column(length = 50)
+	private String materialCode;
+
 	@Column(nullable = false)
 	private Instant startedAt;
 
@@ -46,11 +50,12 @@ public class LotStep {
 	protected LotStep() {
 	}
 
-	public LotStep(Lot lot, int stepNo, Equipment equipment, String recipe, Instant startedAt) {
+	public LotStep(Lot lot, int stepNo, Equipment equipment, String recipe, String materialCode, Instant startedAt) {
 		this.lot = lot;
 		this.stepNo = stepNo;
 		this.equipment = equipment;
 		this.recipe = recipe;
+		this.materialCode = materialCode;
 		this.startedAt = startedAt;
 	}
 

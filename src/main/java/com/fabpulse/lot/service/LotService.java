@@ -39,14 +39,21 @@ public class LotService {
 
 	private static final String SELECT_LOT = """
 			SELECT l.*, p.name AS step_name, (SELECT count(*) FROM process_step) AS total_steps,
-			       (SELECT count(*) FROM lot_rework r WHERE r.lot_id = l.id) AS rework_count
+			       (SELECT count(*) FROM lot_rework r WHERE r.lot_id = l.id) AS rework_count,
+			       running.equipment_code, running.due_at,
+			       CASE WHEN l.status = 'PROCESSING' THEN p.standard_minutes END AS standard_minutes
 			FROM lot l JOIN process_step p ON p.step_no = l.current_step_no
+			LEFT JOIN LATERAL (
+			    SELECT e.equipment_code, s.due_at FROM lot_step s JOIN equipment e ON e.id = s.equipment_id
+			    WHERE s.lot_id = l.id AND s.step_no = l.current_step_no AND s.ended_at IS NULL
+			    ORDER BY s.id DESC LIMIT 1
+			) running ON l.status = 'PROCESSING'
 			""";
 
-	/** 先列出需要處理的：扣留中、等待期限最近的、其他加工中的，最後是已結束的。 */
+	/** 先列出需要處理的：扣留中、等待期限最近的、最快要出站的，最後是已結束的。 */
 	private static final String ORDER = """
 			 ORDER BY CASE l.status WHEN 'HOLD' THEN 0 WHEN 'WAITING' THEN 1 WHEN 'PROCESSING' THEN 2 ELSE 3 END,
-			          CASE WHEN l.status = 'WAITING' THEN l.queue_deadline END NULLS LAST, l.last_progress_at DESC, l.id DESC
+			          CASE WHEN l.status = 'WAITING' THEN l.queue_deadline ELSE running.due_at END NULLS LAST, l.last_progress_at DESC, l.id DESC
 			 LIMIT :size OFFSET :offset
 			""";
 
@@ -100,7 +107,8 @@ public class LotService {
 	public List<LotStepResponse> steps(String lotCode) {
 		get(lotCode);
 		return jdbc.sql("""
-				SELECT p.*, e.equipment_code, s.recipe AS used_recipe, s.material_code, s.started_at, s.ended_at, s.waited_seconds
+				SELECT p.*, e.equipment_code, s.recipe AS used_recipe, s.material_code, s.started_at, s.ended_at,
+				       s.due_at, s.waited_seconds
 				FROM process_step p
 				LEFT JOIN (
 				    SELECT s.*, extract(epoch FROM s.started_at - lag(s.ended_at) OVER (ORDER BY s.started_at, s.id))::bigint
@@ -114,8 +122,10 @@ public class LotService {
 			.param("lotCode", lotCode)
 			.query((row, number) -> new LotStepResponse(row.getInt("step_no"), row.getString("name"),
 					row.getString("recipe"), row.getObject("max_queue_minutes", Integer.class),
+					row.getInt("standard_minutes"),
 					row.getString("equipment_code"), row.getString("used_recipe"),
-					row.getString("material_code"), instant(row, "started_at"), instant(row, "ended_at"), row.getObject("waited_seconds", Long.class)))
+					row.getString("material_code"), instant(row, "started_at"), instant(row, "ended_at"),
+					instant(row, "due_at"), row.getObject("waited_seconds", Long.class)))
 			.list();
 	}
 
@@ -210,7 +220,8 @@ public class LotService {
 				instant(row, "held_at"), optional(Disposition.class, row.getString("disposition")),
 				row.getString("disposed_by"), instant(row, "disposed_at"), row.getString("disposition_note"),
 				instant(row, "started_at"), instant(row, "last_progress_at"), instant(row, "completed_at"),
-				row.getInt("rework_count"), row.getString("released_by"));
+				row.getInt("rework_count"), row.getString("released_by"), row.getString("equipment_code"),
+				instant(row, "due_at"), row.getObject("standard_minutes", Integer.class));
 	}
 
 	private static <E extends Enum<E>> E optional(Class<E> type, String name) {

@@ -1,6 +1,7 @@
 package com.fabpulse.event.service;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 
 import com.fabpulse.alarm.service.AlarmRules;
 import com.fabpulse.equipment.domain.Equipment;
@@ -38,13 +39,17 @@ class EventProcessor {
 
 	private final LotTracker lotTracker;
 
+	private final OvertimeWarnings overtimeWarnings;
+
 	EventProcessor(EquipmentRepository equipmentRepository, EquipmentEventRepository eventRepository,
-			EquipmentStatusService statusService, AlarmRules alarmRules, LotTracker lotTracker) {
+			EquipmentStatusService statusService, AlarmRules alarmRules, LotTracker lotTracker,
+			OvertimeWarnings overtimeWarnings) {
 		this.equipmentRepository = equipmentRepository;
 		this.eventRepository = eventRepository;
 		this.statusService = statusService;
 		this.alarmRules = alarmRules;
 		this.lotTracker = lotTracker;
+		this.overtimeWarnings = overtimeWarnings;
 	}
 
 	@Transactional
@@ -75,11 +80,11 @@ class EventProcessor {
 				alarmRules.onReading(equipment, message.data(), incoming.receivedAt());
 			}
 		}
-		trackLot(equipment, message);
+		trackLot(equipment, message, incoming.receivedAt());
 		return IngestionResult.STORED;
 	}
 
-	private void trackLot(Equipment equipment, EventMessage message) {
+	private void trackLot(Equipment equipment, EventMessage message, Instant receivedAt) {
 		if (message.eventType() != EventType.LOT_STARTED && message.eventType() != EventType.LOT_COMPLETED) {
 			return;
 		}
@@ -92,6 +97,7 @@ class EventProcessor {
 		}
 		else {
 			lotTracker.onCompleted(report, message.occurredAt());
+			overtimeWarnings.onTrackedOut(equipment, receivedAt);
 		}
 	}
 

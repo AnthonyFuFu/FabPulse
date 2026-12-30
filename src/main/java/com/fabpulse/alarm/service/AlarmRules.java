@@ -77,6 +77,14 @@ public class AlarmRules {
 				"超過 %d 秒沒有回報".formatted(properties.offlineAfter().toSeconds()), detectedAt);
 	}
 
+	public void onOvertime(Equipment equipment, String message, Instant detectedAt) {
+		alarmService.raise(equipment, AlarmType.PROCESS_OVERTIME, null, message, detectedAt);
+	}
+
+	public void onOvertimeEnded(Equipment equipment, Instant at) {
+		alarmService.resolveAutomatically(equipment, AlarmType.PROCESS_OVERTIME, "批次已經出站", at);
+	}
+
 	private static String text(Map<String, Object> data, String key) {
 		return data != null && data.get(key) instanceof String value && !value.isBlank() ? value : null;
 	}

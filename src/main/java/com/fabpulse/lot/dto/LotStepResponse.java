@@ -8,11 +8,13 @@ public record LotStepResponse(
 		String name,
 		String recipe,
 		Integer maxQueueMinutes,
+		int standardMinutes,
 		String equipmentId,
 		String usedRecipe,
 		String materialLotId,
 		Instant startedAt,
 		Instant endedAt,
+		Instant dueAt,
 		Long waitedSeconds) {
 
 }

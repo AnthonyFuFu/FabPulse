@@ -96,9 +96,9 @@ CREATE INDEX IF NOT EXISTS idx_history_started  ON equipment_status_history (sta
 CREATE TABLE IF NOT EXISTS alarm (
     id              BIGSERIAL PRIMARY KEY,                                     -- 自動遞增主鍵
     equipment_id    BIGINT       NOT NULL REFERENCES equipment(id),            -- 設備
-    alarm_type      VARCHAR(30)  NOT NULL                                      -- 種類：停機 / 失聯 / 事件延遲 / 頻繁切換 / 製程超出管制界限
+    alarm_type      VARCHAR(30)  NOT NULL                                      -- 種類：停機 / 失聯 / 事件延遲 / 頻繁切換 / 製程超出管制界限 / 加工超時
                     CHECK (alarm_type IN ('EQUIPMENT_DOWN', 'EQUIPMENT_OFFLINE', 'EVENT_DELAYED', 'STATUS_FLAPPING',
-                                          'PROCESS_OUT_OF_CONTROL')),
+                                          'PROCESS_OUT_OF_CONTROL', 'PROCESS_OVERTIME')),
     severity        VARCHAR(20)  NOT NULL                                      -- 嚴重程度：CRITICAL 嚴重 / MAJOR 重要 / MINOR 輕微
                     CHECK (severity IN ('CRITICAL', 'MAJOR', 'MINOR')),
     status          VARCHAR(20)  NOT NULL DEFAULT 'OPEN'                       -- 處理狀態
@@ -115,6 +115,11 @@ CREATE TABLE IF NOT EXISTS alarm (
     created_at      TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP, -- 建立時間
     updated_at      TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP  -- 更新時間
 );
+-- 加入每站計時之前建立的資料庫，補上加工超時的警報種類
+ALTER TABLE alarm DROP CONSTRAINT IF EXISTS alarm_alarm_type_check;
+ALTER TABLE alarm ADD CONSTRAINT alarm_alarm_type_check
+    CHECK (alarm_type IN ('EQUIPMENT_DOWN', 'EQUIPMENT_OFFLINE', 'EVENT_DELAYED', 'STATUS_FLAPPING',
+                          'PROCESS_OUT_OF_CONTROL', 'PROCESS_OVERTIME'));
 -- 同一台設備的同一種警報，解除之前不會重複建立
 CREATE UNIQUE INDEX IF NOT EXISTS uq_alarm_unresolved ON alarm (equipment_id, alarm_type) WHERE status <> 'RESOLVED';
 CREATE INDEX IF NOT EXISTS idx_alarm_opened    ON alarm (opened_at DESC, id DESC);
@@ -130,8 +135,10 @@ CREATE TABLE IF NOT EXISTS process_step (
     name              VARCHAR(100) NOT NULL,                                   -- 步驟名稱
     equipment_group   VARCHAR(20)  NOT NULL,                                   -- 使用的設備種類，等於設備代碼的開頭 (e.g. ETCH)
     recipe            VARCHAR(50)  NOT NULL,                                   -- 正確的配方
-    max_queue_minutes INTEGER      CHECK (max_queue_minutes > 0)               -- 上一步完成後，最晚幾分鐘內要開始；NULL 代表沒有限制
+    max_queue_minutes INTEGER      CHECK (max_queue_minutes > 0),              -- 上一步完成後，最晚幾分鐘內要開始；NULL 代表沒有限制
+    standard_minutes  INTEGER      CHECK (standard_minutes > 0)                -- 真實工廠加工一批的標準時間，單位是分鐘
 );
+ALTER TABLE process_step ADD COLUMN IF NOT EXISTS standard_minutes INTEGER CHECK (standard_minutes > 0);
 
 -- 批次表：一起加工的一批晶圓與目前進度
 CREATE TABLE IF NOT EXISTS lot (
@@ -178,8 +185,10 @@ CREATE TABLE IF NOT EXISTS lot_step (
     recipe       VARCHAR(50) NOT NULL,                                         -- 設備回報實際使用的配方
     started_at   TIMESTAMP WITH TIME ZONE NOT NULL,                            -- 開始時間
     ended_at     TIMESTAMP WITH TIME ZONE,                                     -- 完成時間；NULL 代表還沒完成
-    material_code VARCHAR(50) REFERENCES material_lot(code)                    -- 使用的原料批號；沒有回報原料的步驟是 NULL
+    material_code VARCHAR(50) REFERENCES material_lot(code),                   -- 使用的原料批號；沒有回報原料的步驟是 NULL
+    due_at       TIMESTAMP WITH TIME ZONE                                      -- 依標準時間應該完成的時間；加入計時之前的紀錄是 NULL
 );
+ALTER TABLE lot_step ADD COLUMN IF NOT EXISTS due_at TIMESTAMP WITH TIME ZONE;
 -- 加入原料之前建立的資料庫，補上欄位與扣留原因
 ALTER TABLE lot_step ADD COLUMN IF NOT EXISTS material_code VARCHAR(50) REFERENCES material_lot(code);
 ALTER TABLE lot DROP CONSTRAINT IF EXISTS lot_hold_reason_check;
@@ -188,6 +197,8 @@ ALTER TABLE lot ADD CONSTRAINT lot_hold_reason_check
 CREATE INDEX IF NOT EXISTS idx_lot_step_lot       ON lot_step (lot_id, step_no);
 CREATE INDEX IF NOT EXISTS idx_lot_step_equipment ON lot_step (equipment_id, started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_lot_step_material  ON lot_step (material_code);
+-- 每隔幾秒檢查一次超時，只看還沒完成的步驟
+CREATE INDEX IF NOT EXISTS idx_lot_step_running   ON lot_step (due_at) WHERE ended_at IS NULL;
 
 -- 重工紀錄表：扣留的批次判定重工後，回到曝光重新加工
 CREATE TABLE IF NOT EXISTS lot_rework (
@@ -305,24 +316,27 @@ ON CONFLICT DO NOTHING;
 -- 簡化的 CMOS 前段流程；實際的流程有數百步，同一種設備會重複使用很多次。
 -- 哪些步驟有等待時限，依據 docs/fab-scenarios.md 的文獻；分鐘數是配合展示速度的設定，不是真實製程的數值。
 
-INSERT INTO process_step (step_no, name, equipment_group, recipe, max_queue_minutes) VALUES
-    (1, '爐管前清洗', 'WET', 'WET-PREOX', NULL),
-    (2, '墊氧化層成長', 'FURN', 'FURN-PADOX', 10),
-    (3, '氮化矽沉積', 'CVD', 'CVD-SIN', NULL),
-    (4, '淺溝槽曝光', 'LITHO', 'LITHO-STI', NULL),
-    (5, '淺溝槽蝕刻', 'ETCH', 'ETCH-STI', 10),
-    (6, '溝槽氧化物填充', 'CVD', 'CVD-OXFILL', NULL),
-    (7, '溝槽平坦化', 'CMP', 'CMP-STI', NULL),
-    (8, '井區曝光', 'LITHO', 'LITHO-WELL', NULL),
-    (9, '井區離子植入', 'IMP', 'IMP-WELL', NULL),
-    (10, '閘極氧化前清洗', 'WET', 'WET-PREGATE', NULL),
-    (11, '閘極氧化', 'FURN', 'FURN-GATEOX', 10),
-    (12, '多晶矽沉積', 'CVD', 'CVD-POLY', NULL),
-    (13, '閘極曝光', 'LITHO', 'LITHO-GATE', NULL),
-    (14, '閘極蝕刻', 'ETCH', 'ETCH-GATE', 10),
-    (15, '金屬沉積', 'PVD', 'PVD-METAL', NULL),
-    (16, '金屬平坦化', 'CMP', 'CMP-METAL', NULL)
-ON CONFLICT DO NOTHING;
+-- 標準時間取自 SMT2020 資料集兩個產品的加工時間中位數，算法見 docs/references.md
+INSERT INTO process_step (step_no, name, equipment_group, recipe, max_queue_minutes, standard_minutes) VALUES
+    (1, '爐管前清洗', 'WET', 'WET-PREOX', NULL, 18),
+    (2, '墊氧化層成長', 'FURN', 'FURN-PADOX', 10, 449),
+    (3, '氮化矽沉積', 'CVD', 'CVD-SIN', NULL, 46),
+    (4, '淺溝槽曝光', 'LITHO', 'LITHO-STI', NULL, 66),
+    (5, '淺溝槽蝕刻', 'ETCH', 'ETCH-STI', 10, 116),
+    (6, '溝槽氧化物填充', 'CVD', 'CVD-OXFILL', NULL, 46),
+    (7, '溝槽平坦化', 'CMP', 'CMP-STI', NULL, 64),
+    (8, '井區曝光', 'LITHO', 'LITHO-WELL', NULL, 66),
+    (9, '井區離子植入', 'IMP', 'IMP-WELL', NULL, 20),
+    (10, '閘極氧化前清洗', 'WET', 'WET-PREGATE', NULL, 18),
+    (11, '閘極氧化', 'FURN', 'FURN-GATEOX', 10, 449),
+    (12, '多晶矽沉積', 'CVD', 'CVD-POLY', NULL, 71),
+    (13, '閘極曝光', 'LITHO', 'LITHO-GATE', NULL, 66),
+    (14, '閘極蝕刻', 'ETCH', 'ETCH-GATE', 10, 116),
+    (15, '金屬沉積', 'PVD', 'PVD-METAL', NULL, 71),
+    (16, '金屬平坦化', 'CMP', 'CMP-METAL', NULL, 64)
+ON CONFLICT (step_no) DO UPDATE SET standard_minutes = EXCLUDED.standard_minutes
+WHERE process_step.standard_minutes IS NULL;
+ALTER TABLE process_step ALTER COLUMN standard_minutes SET NOT NULL;
 
 -- ════════════════════════════════════════════════════════════════
 -- 七、示範資料：最近 30 天的警報、事件、狀態歷史、借用與批次
@@ -550,18 +564,21 @@ WHERE NOT EXISTS (SELECT 1 FROM lot)
   AND NOT EXISTS (SELECT 1 FROM equipment_event WHERE event_id NOT LIKE 'demo-%')
 ORDER BY n;
 
--- 批次加工紀錄：每 6 分鐘左右做一步，每步 3 分鐘；同種設備輪流使用，優先選擇當時正在運轉的
-INSERT INTO lot_step (lot_id, step_no, equipment_id, recipe, started_at, ended_at)
+-- 批次加工紀錄：真實的 1 小時縮成 1 分鐘，步驟之間等待 1 到 5 分鐘；同種設備輪流使用，優先選擇當時正在運轉的
+INSERT INTO lot_step (lot_id, step_no, equipment_id, recipe, started_at, ended_at, due_at)
 SELECT l.id, p.step_no, e.id,
        CASE WHEN l.hold_reason = 'MISPROCESS' AND p.step_no = l.current_step_no
             THEN split_part(l.hold_message, '實際使用 ', 2) ELSE p.recipe END,
-       t.started_at, t.started_at + INTERVAL '3 minutes'
+       t.started_at, t.ended_at, t.ended_at
 FROM lot l
-JOIN process_step p ON p.step_no < l.current_step_no OR l.status = 'COMPLETED' OR l.hold_reason = 'MISPROCESS' AND p.step_no = l.current_step_no
+JOIN (SELECT *, sum(standard_minutes) OVER (ORDER BY step_no) - standard_minutes AS minutes_before FROM process_step) p
+  ON p.step_no < l.current_step_no OR l.status = 'COMPLETED' OR l.hold_reason = 'MISPROCESS' AND p.step_no = l.current_step_no
 CROSS JOIN LATERAL (
-    SELECT l.started_at + ((p.step_no - 1) * 6 + l.id * p.step_no % 3
-                           -- 這一批在第 4 步後重工，後面的步驟往後延
-                           + CASE WHEN l.lot_code = 'DEMO-0041' AND p.step_no > 4 THEN 60 ELSE 0 END) * INTERVAL '1 minute' AS started_at
+    SELECT b.started_at, b.started_at + p.standard_minutes * INTERVAL '1 second' AS ended_at
+    FROM (SELECT l.started_at + p.minutes_before * INTERVAL '1 second'
+                 + ((p.step_no - 1) * 3 + l.id * p.step_no % 3
+                    -- 這一批在第 4 步後重工，後面的步驟往後延
+                    + CASE WHEN l.lot_code = 'DEMO-0041' AND p.step_no > 4 THEN 56 ELSE 0 END) * INTERVAL '1 minute' AS started_at) b
 ) t
 CROSS JOIN LATERAL (
     SELECT q.id FROM equipment q
@@ -569,7 +586,7 @@ CROSS JOIN LATERAL (
                                             AND (h.ended_at IS NULL OR h.ended_at > t.started_at)
     WHERE q.equipment_code LIKE p.equipment_group || '-%'
       AND NOT EXISTS (SELECT 1 FROM equipment_loan b
-                      WHERE b.equipment_id = q.id AND b.started_at < t.started_at + INTERVAL '3 minutes'
+                      WHERE b.equipment_id = q.id AND b.started_at < t.ended_at
                         AND (b.returned_at IS NULL OR b.returned_at > t.started_at))
     ORDER BY h.new_status = 'RUN' DESC NULLS LAST, (q.id + l.id + p.step_no) % 3, q.id
     LIMIT 1
@@ -586,9 +603,11 @@ WITH rework AS (
     WHERE l.lot_code = 'DEMO-0041' AND l.status = 'COMPLETED' AND s.step_no = 4 AND NOT EXISTS (SELECT 1 FROM lot_rework)
     RETURNING lot_id, step_no, reworked_at
 )
-INSERT INTO lot_step (lot_id, step_no, equipment_id, recipe, started_at, ended_at)
-SELECT s.lot_id, s.step_no, s.equipment_id, s.recipe, r.reworked_at + INTERVAL '10 minutes', r.reworked_at + INTERVAL '13 minutes'
-FROM rework r JOIN lot_step s ON s.lot_id = r.lot_id AND s.step_no = r.step_no;
+INSERT INTO lot_step (lot_id, step_no, equipment_id, recipe, started_at, ended_at, due_at)
+SELECT s.lot_id, s.step_no, s.equipment_id, s.recipe, t.started_at, t.ended_at, t.ended_at
+FROM rework r JOIN lot_step s ON s.lot_id = r.lot_id AND s.step_no = r.step_no
+CROSS JOIN LATERAL (SELECT r.reworked_at + INTERVAL '10 minutes' AS started_at,
+                           r.reworked_at + INTERVAL '10 minutes' + (s.ended_at - s.started_at) AS ended_at) t;
 
 -- 光阻：每 8 小時換一個批號；三天前的其中一批後來發現不合格
 INSERT INTO material_lot (code, first_used_at)

@@ -72,11 +72,13 @@ public class WipService {
 				               SELECT 1 FROM equipment_loan b
 				               WHERE b.equipment_id = e.id AND b.status IN ('IN_USE', 'QUALIFYING'))) AS available,
 				           coalesce(sum((
-				               SELECT sum(extract(epoch FROM least(coalesce(s.ended_at, l.held_at, :to), :to)
-				                                             - greatest(s.started_at, :from)))
-				               FROM lot_step s JOIN lot l ON l.id = s.lot_id
-				               WHERE s.equipment_id = e.id AND s.started_at < :to
-				                 AND coalesce(s.ended_at, l.held_at, :to) > :from)), 0) AS busy_seconds
+				               -- 爐管一次加工好幾批，重疊的時間只算一次
+				               SELECT sum(extract(epoch FROM upper(busy) - lower(busy)))
+				               FROM (SELECT unnest(range_agg(tstzrange(greatest(s.started_at, :from),
+				                                                       least(coalesce(s.ended_at, l.held_at, :to), :to)))) AS busy
+				                     FROM lot_step s JOIN lot l ON l.id = s.lot_id
+				                     WHERE s.equipment_id = e.id AND s.started_at < :to
+				                       AND coalesce(s.ended_at, l.held_at, :to) > greatest(s.started_at, :from)) b)), 0) AS busy_seconds
 				    FROM equipment e WHERE split_part(e.equipment_code, '-', 1) = g.code
 				) tool
 				CROSS JOIN LATERAL (

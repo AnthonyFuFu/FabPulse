@@ -47,20 +47,33 @@ public class LotStep {
 
 	private Instant endedAt;
 
+	/** 依標準時間應該完成的時間；加入計時之前的紀錄是 null。 */
+	private Instant dueAt;
+
 	protected LotStep() {
 	}
 
-	public LotStep(Lot lot, int stepNo, Equipment equipment, String recipe, String materialCode, Instant startedAt) {
+	public LotStep(Lot lot, int stepNo, Equipment equipment, String recipe, String materialCode, Instant startedAt,
+			Instant dueAt) {
 		this.lot = lot;
 		this.stepNo = stepNo;
 		this.equipment = equipment;
 		this.recipe = recipe;
 		this.materialCode = materialCode;
 		this.startedAt = startedAt;
+		this.dueAt = dueAt;
 	}
 
 	public void end(Instant at) {
 		endedAt = at;
+	}
+
+	public Lot getLot() {
+		return lot;
+	}
+
+	public int getStepNo() {
+		return stepNo;
 	}
 
 }

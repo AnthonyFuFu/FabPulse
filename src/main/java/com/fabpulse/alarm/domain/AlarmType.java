@@ -6,7 +6,9 @@ public enum AlarmType {
 	EQUIPMENT_OFFLINE(AlarmSeverity.MAJOR),
 	EVENT_DELAYED(AlarmSeverity.MINOR),
 	STATUS_FLAPPING(AlarmSeverity.MAJOR),
-	PROCESS_OUT_OF_CONTROL(AlarmSeverity.MAJOR);
+	PROCESS_OUT_OF_CONTROL(AlarmSeverity.MAJOR),
+	/** 批次超過標準時間還沒出站。 */
+	PROCESS_OVERTIME(AlarmSeverity.MAJOR);
 
 	private final AlarmSeverity severity;
 

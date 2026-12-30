@@ -27,7 +27,9 @@ public interface LotRepository extends JpaRepository<Lot, Long> {
 	@Query("""
 			select l.lotCode from Lot l
 			where (l.status = WAITING and l.queueDeadline < :overdueBefore)
-			   or (l.status in (WAITING, PROCESSING) and l.lastProgressAt < :stalledBefore)
+			   or (l.status in (WAITING, PROCESSING) and l.lastProgressAt < :stalledBefore
+			       and not exists (select s from LotStep s
+			                       where s.lot = l and s.endedAt is null and s.dueAt >= :stalledBefore))
 			order by l.id
 			""")
 	List<String> findCodesToCheck(Instant overdueBefore, Instant stalledBefore);

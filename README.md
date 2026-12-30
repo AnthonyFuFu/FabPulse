@@ -67,6 +67,7 @@ FabPulse 分成四個專案：
 |---|---|---|---|
 | `EQUIPMENT_DOWN` 停機 | CRITICAL | 設備進入 DOWN | 設備恢復後由人員解除 |
 | `EQUIPMENT_OFFLINE` 失聯 | MAJOR | 超過 30 秒沒有回報，狀態改為 `UNKNOWN` | 恢復回報後自動解除 |
+| `PROCESS_OVERTIME` 加工超時 | MAJOR | 批次超過這一站的標準時間 10 秒，還沒出站 | 批次出站後自動解除 |
 | `EVENT_DELAYED` 延遲 | MINOR | 事件發生後超過 1 分鐘才送達 | 由人員解除 |
 | `STATUS_FLAPPING` 頻繁切換 | MAJOR | 5 分鐘內在 RUN 與 DOWN 之間切換 6 次 | 由人員解除 |
 | `PROCESS_OUT_OF_CONTROL` 製程超出管制界限 | MAJOR | 運轉中的溫度或壓力超出目標值加減 3 個標準差 | 由人員解除 |
@@ -85,11 +86,12 @@ FabPulse 分成四個專案：
 | `QUEUE_TIME_EXCEEDED` | 上一步完成後，超過製程允許的時間還沒開始下一步 |
 | `MATERIAL_BLOCKED` | 用了停用的原料，包含停用之前就用過、還在生產的批次 |
 | `MISPROCESS` | 步驟順序、設備種類或配方與流程不符，或上一步沒有完成的紀錄 |
-| `STALLED` | 超過 30 分鐘沒有任何進度 |
+| `STALLED` | 超過 30 分鐘沒有任何進度；加工中的批次從應該出站的時間起算 |
 
 - 狀態是 `WAITING`、`PROCESSING` 交替到 `COMPLETED`；被扣留時是 `HOLD`，由人員判定。報廢或可以使用後變成 `CLOSED`；重工則回到曝光步驟，變回 `WAITING`。
 - 只有剛曝光完、還沒進行下一步，而且之前的步驟沒有用過停用原料的批次可以重工，其他情況回 409。
 - 判定只留下紀錄，不會派工或控制設備。
+- 每一站的標準時間在 `process_step.standard_minutes`，進站時算出應該出站的時間，存在 `lot_step.due_at`。標準時間的 1 小時預設縮成 1 分鐘，由 `LOT_HOUR_LENGTH` 設定，必須與模擬器相同；設成 `1h` 就是真實時間。
 - 門檻在 `application.yml` 的 `fabpulse.lot` 與 `fabpulse.alarm.control-limits`；每一步的時限在 `process_step`。
 - 每一項的文獻依據，以及還沒有做的部分，見 [docs/fab-scenarios.md](docs/fab-scenarios.md)。
 
@@ -115,6 +117,7 @@ FabPulse 分成四個專案：
 | `loan` | `loanId`、`equipmentId`、`status` |
 
 - 資料庫交易成功後才推送，被還原的改變不會送出。
+- 倒數不靠推送：後端只在進站與出站時通知，並給應該出站的時間，每秒的變化由瀏覽器計算。超時由後端每 5 秒檢查，沒有人開網頁也會建立警報。
 - 每個連線各自排隊傳送，網路慢的瀏覽器不會拖慢事件處理；累積太多時會中斷，由瀏覽器重新連線。
 - 沒有改變時每 15 秒送一次訊號維持連線。最多 200 個連線，超過時回傳 503。
 
@@ -160,7 +163,7 @@ FabPulse 分成四個專案：
 
 ## 部署
 
-網址：https://fabpulse.anthonyfu.duckdns.org 。還沒有登入功能，所以對外只能查看，不能處理警報、判定批次、投片、停用原料或借用設備。
+網址：https://fabpulse.anthonyfu.duckdns.org 。展示用的網站，所有操作都對外開放；還沒有登入功能，所以限制每個 IP 修改資料的頻率。
 
 GitHub Actions 執行測試、檢查相依套件、建置 Image，並在 `master` 建立版本 tag `1.0.N`。Kubernetes 設定集中在 [ApplicationDelivery](https://github.com/AnthonyFuFu/ApplicationDelivery/tree/master/applications/fabpulse)，由 Argo CD 同步。
 
@@ -230,6 +233,7 @@ psql -U postgres -d fabpulse -c "SELECT received_at, reason, detail FROM rejecte
 | `DB_URL`、`DB_USERNAME`、`DB_PASSWORD` | 只有 `prod` 使用，沒有預設值 |
 | `MQTT_HOST`、`MQTT_PORT` | `localhost`、`1883` |
 | `MQTT_USERNAME`、`MQTT_PASSWORD` | 空白，不登入 |
+| `LOT_HOUR_LENGTH` | `1m`，標準時間的 1 小時代表多久 |
 | `MQTT_CLIENT_ID` | `fabpulse-backend` |
 
 設定檔裡的密碼只供本機開發，正式環境的密碼不能提交到 Git。
@@ -252,8 +256,8 @@ psql -U postgres -d fabpulse -c "SELECT received_at, reason, detail FROM rejecte
 | POST | `/api/v1/alarms/{alarmId}/resolve` | 解除，內容為 `{"resolvedBy": "operator-01", "resolutionNote": "處理說明"}` |
 | GET | `/api/v1/lots` | 批次清單，扣留中與期限最近的在前 |
 | POST | `/api/v1/lots` | 投片，內容為 `{"lotId": "我的晶片-1", "releasedBy": "operator-01"}`；人員投的批次最多同時 5 個（`fabpulse.lot.max-released`） |
-| GET | `/api/v1/lots/{lotId}` | 單一批次 |
-| GET | `/api/v1/lots/{lotId}/steps` | 完整流程，以及每一步實際的設備、配方與等待時間 |
+| GET | `/api/v1/lots/{lotId}` | 單一批次；加工中時包含設備、應該出站的時間 `stepDueAt` 與真實的標準時間 `stepStandardMinutes` |
+| GET | `/api/v1/lots/{lotId}/steps` | 完整流程，以及每一步的標準時間、實際的設備、配方與等待時間 |
 | POST | `/api/v1/lots/{lotId}/dispose` | 判定扣留的批次，內容為 `{"disposition": "REWORK", "disposedBy": "operator-01", "note": "判定說明"}` |
 | GET | `/api/v1/monitoring` | 最近幾小時（`hours`，1 到 24）全部設備的狀態時間軸，以及各時段的產出、扣留與警報 |
 | GET | `/api/v1/wip` | 在製品數量、各站負荷、生產週期、趨勢與投片建議 |

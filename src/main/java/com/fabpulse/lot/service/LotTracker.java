@@ -75,7 +75,7 @@ public class LotTracker {
 		Lot lot = lotRepository.findForUpdate(report.lotId())
 			.orElseGet(() -> lotRepository.save(new Lot(report.lotId(), report.stepNo(), at)));
 		lotStepRepository.save(new LotStep(lot, report.stepNo(), equipment, report.recipe(),
-				report.materialLotId(), at));
+				report.materialLotId(), at, step.dueAfter(at, properties.hourLength())));
 		if (!lot.isInProcess()) {
 			log.warn("Lot {} is {} but {} started step {}", lot.getLotCode(), lot.getStatus(),
 					equipment.getEquipmentCode(), report.stepNo());
@@ -127,7 +127,7 @@ public class LotTracker {
 			ProcessStep step = processStepRepository.findById(lot.getCurrentStepNo()).orElseThrow();
 			lot.hold(HoldReason.QUEUE_TIME_EXCEEDED, overdueMessage(step), now);
 		}
-		else if (lot.getLastProgressAt().isBefore(now.minus(properties.stalledAfter()))) {
+		else if (isStalled(lot, now.minus(properties.stalledAfter()))) {
 			lot.hold(HoldReason.STALLED, "第 %d 步超過 %d 分鐘沒有進度，請確認晶圓實際的位置".formatted(lot.getCurrentStepNo(),
 					properties.stalledAfter().toMinutes()), now);
 		}
@@ -135,6 +135,12 @@ public class LotTracker {
 			return;
 		}
 		events.publishEvent(LotChanged.from(lot));
+	}
+
+	/** 加工中的批次從應該完成的時間起算，標準時間很長的步驟才不會被誤判。 */
+	private boolean isStalled(Lot lot, Instant stalledBefore) {
+		return lot.getLastProgressAt().isBefore(stalledBefore)
+				&& !lotStepRepository.existsByLotIdAndEndedAtIsNullAndDueAtGreaterThanEqual(lot.getId(), stalledBefore);
 	}
 
 	/** 原料停用時，扣留用過它而且還在產線上的批次。 */

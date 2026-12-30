@@ -82,16 +82,20 @@ fabpulse:
       temperature: { label: 溫度, target: 65, sigma: 1.2 }
       pressure: { label: 壓力, target: 12, sigma: 0.4 }
   lot:
-    check-interval: 15s
+    check-interval: 5s
     # 期限到了再等這段時間，避免開始加工的訊息還在路上就誤判
     grace: 1m
-    # 超過這段時間沒有任何進度就扣留
+    # 超過這段時間沒有任何進度就扣留；加工中的批次從應該出站的時間起算
     stalled-after: 30m
     # 人員投的批次最多同時有幾個在生產，避免塞在第一站
     max-released: 5
+    # 標準時間的 1 小時在這裡代表多久；真實的 1 小時縮成 1 分鐘，必須與模擬器的 lots.hour-length 相同
+    hour-length: ${LOT_HOUR_LENGTH:1m}
+    # 超過標準時間再等這段時間，還沒出站就警告；完成的訊息可能還在路上
+    overtime-grace: 10s
   wip:
     # 瓶頸站等待與加工中的批次超過這個數量時，建議暫停投片
-    bottleneck-limit: 3
+    bottleneck-limit: 6
   stream:
     # 沒有新資料時也定期送出訊號，維持連線
     heartbeat: 15s

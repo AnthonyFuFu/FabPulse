@@ -131,6 +131,10 @@ class DatabaseScriptTest {
 		jdbc.sql("ALTER TABLE lot_step DROP COLUMN material_code").update();
 		jdbc.sql("DROP TABLE material_lot").update();
 		jdbc.sql("ALTER TABLE lot DROP COLUMN released_by").update();
+		jdbc.sql("ALTER TABLE process_step DROP COLUMN standard_minutes").update();
+		jdbc.sql("ALTER TABLE lot_step DROP COLUMN due_at").update();
+		jdbc.sql("ALTER TABLE alarm DROP CONSTRAINT alarm_alarm_type_check").update();
+		jdbc.sql("ALTER TABLE alarm ADD CONSTRAINT alarm_alarm_type_check CHECK (alarm_type <> 'PROCESS_OVERTIME')").update();
 		jdbc.sql("ALTER TABLE lot DROP CONSTRAINT lot_hold_reason_check").update();
 		jdbc.sql("""
 				ALTER TABLE lot ADD CONSTRAINT lot_hold_reason_check
@@ -144,6 +148,8 @@ class DatabaseScriptTest {
 		// 示範批次補上光阻批號
 		assertThat(count("SELECT count(*) FROM material_lot")).isPositive();
 		assertThat(jdbc.sql("UPDATE lot SET hold_reason = 'MATERIAL_BLOCKED' WHERE status = 'HOLD'").update()).isPositive();
+		assertThat(count("SELECT sum(standard_minutes) FROM process_step")).isEqualTo(1746);
+		assertThat(jdbc.sql("UPDATE alarm SET alarm_type = 'PROCESS_OVERTIME' WHERE id = 1").update()).isOne();
 	}
 
 	@Test

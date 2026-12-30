@@ -123,7 +123,8 @@ class LotFlowTest {
 	void lotWithoutProgressIsHeld() throws Exception {
 		started("CVD-01", 3, "CVD-SIN", 0);
 
-		check(minute(29));
+		// 標準時間 46 秒，超過之後再等 30 分鐘
+		check(minute(30.7));
 		mvc.perform(get(LOT_URL)).andExpect(jsonPath("$.status").value("PROCESSING"));
 
 		check(minute(31));

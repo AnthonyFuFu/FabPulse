@@ -72,6 +72,8 @@ class WipApiTest {
 		lot("LOT-4", "WAITING", 4, 6, null);
 		// 只有一台的濕洗用了 4 小時，三台的曝光一共用了 6 小時，濕洗的利用率比較高
 		step("LOT-1", "WET-01", 1, 6, null);
+		// 同一台設備同時加工的批次，重疊的時間只算一次
+		step("LOT-2", "WET-01", 1, 7, 9);
 		step("LOT-4", "LITHO-01", 4, 0, 6);
 
 		wip().andExpect(jsonPath("$.waiting").value(2))
@@ -91,13 +93,13 @@ class WipApiTest {
 
 	@Test
 	void advisesAgainstReleaseWhenBottleneckIsOverTheLimit() throws Exception {
-		for (int i = 1; i <= 4; i++) {
+		for (int i = 1; i <= 7; i++) {
 			lot("LOT-" + i, "WAITING", 10, 6, null);
 		}
 		step("LOT-1", "WET-01", 1, 6, 8);
 
 		wip().andExpect(jsonPath("$.release.advised").value(false))
-			.andExpect(jsonPath("$.release.reason").value("瓶頸站「濕式清洗」有 4 批，超過上限 3 批，降下來之前不要投片。"));
+			.andExpect(jsonPath("$.release.reason").value("瓶頸站「濕式清洗」有 7 批，超過上限 6 批，降下來之前不要投片。"));
 	}
 
 	@Test

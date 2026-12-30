@@ -11,13 +11,15 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
-/** 定期扣留超過等待時限或太久沒有進度的批次；後端剛恢復接收時，先等暫存的訊息處理完。 */
+/** 定期警告加工超時的批次，扣留超過等待時限或太久沒有進度的批次；後端剛恢復接收時，先等暫存的訊息處理完。 */
 @Component
 class LotWatcher {
 
 	private final LotRepository lotRepository;
 
 	private final LotTracker lotTracker;
+
+	private final OvertimeWarnings overtimeWarnings;
 
 	private final LotProperties properties;
 
@@ -27,10 +29,11 @@ class LotWatcher {
 
 	private final Clock clock;
 
-	LotWatcher(LotRepository lotRepository, LotTracker lotTracker, LotProperties properties, MessageReceiver receiver,
-			TransactionTemplate transaction, Clock clock) {
+	LotWatcher(LotRepository lotRepository, LotTracker lotTracker, OvertimeWarnings overtimeWarnings,
+			LotProperties properties, MessageReceiver receiver, TransactionTemplate transaction, Clock clock) {
 		this.lotRepository = lotRepository;
 		this.lotTracker = lotTracker;
+		this.overtimeWarnings = overtimeWarnings;
 		this.properties = properties;
 		this.receiver = receiver;
 		this.transaction = transaction;
@@ -44,6 +47,7 @@ class LotWatcher {
 		if (receiver.receivingSince().filter(since -> since.isBefore(overdueBefore)).isEmpty()) {
 			return;
 		}
+		overtimeWarnings.check(now);
 		for (String lotCode : lotRepository.findCodesToCheck(overdueBefore, now.minus(properties.stalledAfter()))) {
 			transaction.executeWithoutResult(status -> lotTracker.holdIfOverdue(lotCode, now));
 		}

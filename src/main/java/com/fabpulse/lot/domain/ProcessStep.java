@@ -29,6 +29,10 @@ public class ProcessStep {
 
 	private Integer maxQueueMinutes;
 
+	/** 真實工廠加工一批的標準時間。 */
+	@Column(nullable = false)
+	private Integer standardMinutes;
+
 	protected ProcessStep() {
 	}
 
@@ -42,6 +46,11 @@ public class ProcessStep {
 		return maxQueueMinutes == null ? null : previousEndedAt.plus(Duration.ofMinutes(maxQueueMinutes));
 	}
 
+	/** 依標準時間應該完成的時間；hourLength 是標準時間的 1 小時在系統裡代表多久。 */
+	public Instant dueAfter(Instant startedAt, Duration hourLength) {
+		return startedAt.plus(hourLength.multipliedBy(standardMinutes).dividedBy(60));
+	}
+
 	public Integer getStepNo() {
 		return stepNo;
 	}
@@ -52,6 +61,10 @@ public class ProcessStep {
 
 	public String getEquipmentGroup() {
 		return equipmentGroup;
+	}
+
+	public int getStandardMinutes() {
+		return standardMinutes;
 	}
 
 	public String getRecipe() {

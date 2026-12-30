@@ -67,6 +67,10 @@ public class Lot {
 
 	private Instant completedAt;
 
+	/** 投片的人員；由模擬器自動投入的批次是 null。 */
+	@Column(length = 100)
+	private String releasedBy;
+
 	protected Lot() {
 	}
 
@@ -75,6 +79,13 @@ public class Lot {
 		this.currentStepNo = firstStepNo;
 		this.startedAt = startedAt;
 		this.lastProgressAt = startedAt;
+	}
+
+	/** 人員投片：在第一步前面等待，設備開始加工後才會前進。 */
+	public static Lot release(String lotCode, String operator, Instant at) {
+		Lot lot = new Lot(lotCode, 1, at);
+		lot.releasedBy = operator;
+		return lot;
 	}
 
 	public void startStep(int stepNo, Instant at) {

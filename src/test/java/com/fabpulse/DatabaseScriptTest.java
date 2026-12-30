@@ -130,6 +130,7 @@ class DatabaseScriptTest {
 		jdbc.sql("DROP TABLE lot_rework").update();
 		jdbc.sql("ALTER TABLE lot_step DROP COLUMN material_code").update();
 		jdbc.sql("DROP TABLE material_lot").update();
+		jdbc.sql("ALTER TABLE lot DROP COLUMN released_by").update();
 		jdbc.sql("ALTER TABLE lot DROP CONSTRAINT lot_hold_reason_check").update();
 		jdbc.sql("""
 				ALTER TABLE lot ADD CONSTRAINT lot_hold_reason_check

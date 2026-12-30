@@ -160,7 +160,7 @@ FabPulse 分成四個專案：
 
 ## 部署
 
-網址：https://fabpulse.anthonyfu.duckdns.org 。還沒有登入功能，所以對外只能查看，不能處理警報、判定批次、停用原料或借用設備。
+網址：https://fabpulse.anthonyfu.duckdns.org 。還沒有登入功能，所以對外只能查看，不能處理警報、判定批次、投片、停用原料或借用設備。
 
 GitHub Actions 執行測試、檢查相依套件、建置 Image，並在 `master` 建立版本 tag `1.0.N`。Kubernetes 設定集中在 [ApplicationDelivery](https://github.com/AnthonyFuFu/ApplicationDelivery/tree/master/applications/fabpulse)，由 Argo CD 同步。
 
@@ -183,7 +183,7 @@ psql -U postgres -d fabpulse -v ON_ERROR_STOP=1 -f fabpulse.sql
 
 假資料的時間以執行當下往回推算。想要重新產生，先停止後端，執行 `dropdb -U postgres fabpulse`，再照上面的步驟做一次。
 
-修改資料表時，直接改 `fabpulse.sql`，已經在使用的資料庫要另外執行對應的 `ALTER TABLE`。加入批次功能之前建立的資料庫，因為事件與警報的種類有增加，請重新建立。加入借用、原料與重工功能時，再執行一次整份檔案即可，會補上新的資料表與欄位；已經有事件的資料庫不會加入借用的假資料。
+修改資料表時，直接改 `fabpulse.sql`，已經在使用的資料庫要另外執行對應的 `ALTER TABLE`。加入批次功能之前建立的資料庫，因為事件與警報的種類有增加，請重新建立。加入借用、原料與重工功能時，再執行一次整份檔案即可（包含投片功能），會補上新的資料表與欄位；已經有事件的資料庫不會加入借用的假資料。
 
 ### 2. 選擇環境
 
@@ -251,6 +251,7 @@ psql -U postgres -d fabpulse -c "SELECT received_at, reason, detail FROM rejecte
 | POST | `/api/v1/alarms/{alarmId}/acknowledge` | 確認處理，內容為 `{"acknowledgedBy": "operator-01"}` |
 | POST | `/api/v1/alarms/{alarmId}/resolve` | 解除，內容為 `{"resolvedBy": "operator-01", "resolutionNote": "處理說明"}` |
 | GET | `/api/v1/lots` | 批次清單，扣留中與期限最近的在前 |
+| POST | `/api/v1/lots` | 投片，內容為 `{"lotId": "我的晶片-1", "releasedBy": "operator-01"}`；人員投的批次最多同時 5 個（`fabpulse.lot.max-released`） |
 | GET | `/api/v1/lots/{lotId}` | 單一批次 |
 | GET | `/api/v1/lots/{lotId}/steps` | 完整流程，以及每一步實際的設備、配方與等待時間 |
 | POST | `/api/v1/lots/{lotId}/dispose` | 判定扣留的批次，內容為 `{"disposition": "REWORK", "disposedBy": "operator-01", "note": "判定說明"}` |
@@ -302,6 +303,7 @@ psql -U postgres -d fabpulse -c "SELECT received_at, reason, detail FROM rejecte
 | `status` | `WAITING`、`PROCESSING`、`HOLD`、`COMPLETED`、`CLOSED`，可用逗號填多個 |
 | `equipmentId` | 曾經在這台設備加工的批次 |
 | `materialLotId` | 用過這批原料的批次 |
+| `released` | `true` 只列出人員投的批次，`false` 只列出自動投入的 |
 | `keyword` | 比對批次編號，不分大小寫 |
 | `from`、`to` | 有填 `equipmentId` 時是在這台設備加工的時間，沒有填時是投片時間 |
 | `page`、`size` | 與設備清單相同 |

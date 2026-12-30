@@ -293,6 +293,36 @@ class LotFlowTest {
 	}
 
 	@Test
+	void releasedLotWaitsForTheFirstStepAndFollowsTheRoute() throws Exception {
+		release("我的晶片-1").andExpect(status().isCreated())
+			.andExpect(jsonPath("$.status").value("WAITING"))
+			.andExpect(jsonPath("$.currentStepNo").value(1))
+			.andExpect(jsonPath("$.releasedBy").value("operator-01"));
+		release("我的晶片-1").andExpect(status().isConflict());
+
+		started("WET-01", 1, "WET-PREOX", 0);
+		mvc.perform(get("/api/v1/lots").param("released", "true"))
+			.andExpect(jsonPath("$.items[*].lotId", contains("我的晶片-1")));
+
+		report("LOT_STARTED", "我的晶片-1", "WET-01", 1, "WET-PREOX", 5);
+		report("LOT_COMPLETED", "我的晶片-1", "WET-01", 1, "WET-PREOX", 8);
+		mvc.perform(get("/api/v1/lots/{id}", "我的晶片-1"))
+			.andExpect(jsonPath("$.status").value("WAITING"))
+			.andExpect(jsonPath("$.currentStepNo").value(2));
+	}
+
+	@Test
+	void releaseChecksTheNameAndTheLimit() throws Exception {
+		for (String name : new String[] { "", "LOT-1", "demo-1", "a b", "a/b", "-a", "a".repeat(31) }) {
+			release(name).andExpect(status().isBadRequest());
+		}
+		for (int i = 1; i <= 5; i++) {
+			release("chip-" + i).andExpect(status().isCreated());
+		}
+		release("chip-6").andExpect(status().isConflict());
+	}
+
+	@Test
 	void malformedMaterialIsRejected() {
 		assertThat(send("LOT_STARTED", "LITHO-01",
 				"{\"lotId\":\"LOT-1\",\"stepNo\":4,\"recipe\":\"LITHO-STI\",\"materialLotId\":7}", 0))
@@ -313,6 +343,11 @@ class LotFlowTest {
 	private ResultActions block(String materialLotId) throws Exception {
 		return mvc.perform(post("/api/v1/materials/{id}/block", materialLotId).contentType(MediaType.APPLICATION_JSON)
 			.content("{\"blockedBy\":\"operator-01\",\"reason\":\"供應商通知\"}"));
+	}
+
+	private ResultActions release(String lotId) throws Exception {
+		return mvc.perform(post("/api/v1/lots").contentType(MediaType.APPLICATION_JSON)
+			.content("{\"lotId\":\"%s\",\"releasedBy\":\"operator-01\"}".formatted(lotId)));
 	}
 
 	private ResultActions rework() throws Exception {

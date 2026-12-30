@@ -22,6 +22,7 @@ import com.fabpulse.lot.dto.DisposeLotRequest;
 import com.fabpulse.lot.dto.LotQuery;
 import com.fabpulse.lot.dto.LotResponse;
 import com.fabpulse.lot.dto.LotStepResponse;
+import com.fabpulse.lot.dto.ReleaseLotRequest;
 import com.fabpulse.lot.dto.ReworkResponse;
 import com.fabpulse.lot.repository.LotRepository;
 
@@ -32,7 +33,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.CollectionUtils;
 import org.springframework.util.StringUtils;
 
-/** 批次的查詢與扣留後的判定。 */
+/** 批次的查詢、投片與扣留後的判定。 */
 @Service
 public class LotService {
 
@@ -53,15 +54,19 @@ public class LotService {
 
 	private final ReworkRoute reworkRoute;
 
+	private final LotProperties properties;
+
 	private final JdbcClient jdbc;
 
 	private final Clock clock;
 
 	private final ApplicationEventPublisher events;
 
-	public LotService(LotRepository lotRepository, ReworkRoute reworkRoute, JdbcClient jdbc, Clock clock, ApplicationEventPublisher events) {
+	public LotService(LotRepository lotRepository, ReworkRoute reworkRoute, LotProperties properties, JdbcClient jdbc,
+			Clock clock, ApplicationEventPublisher events) {
 		this.lotRepository = lotRepository;
 		this.reworkRoute = reworkRoute;
+		this.properties = properties;
 		this.jdbc = jdbc;
 		this.clock = clock;
 		this.events = events;
@@ -130,6 +135,18 @@ public class LotService {
 	}
 
 	@Transactional
+	public void release(ReleaseLotRequest request) {
+		if (lotRepository.existsByLotCode(request.lotId())) {
+			throw new ConflictException("已經有叫做 " + request.lotId() + " 的批次，請換一個名稱。");
+		}
+		if (lotRepository.countReleasedInProcess() >= properties.maxReleased()) {
+			throw new ConflictException("最多同時投 %d 批，請等前面的完成。".formatted(properties.maxReleased()));
+		}
+		Lot lot = lotRepository.save(Lot.release(request.lotId(), request.releasedBy().strip(), clock.instant()));
+		events.publishEvent(LotChanged.from(lot));
+	}
+
+	@Transactional
 	public void dispose(String lotCode, DisposeLotRequest request) {
 		Lot lot = lotRepository.findForUpdate(lotCode).orElseThrow(() -> notFound(lotCode));
 		if (lot.getStatus() != LotStatus.HOLD) {
@@ -162,6 +179,10 @@ public class LotService {
 			where.append(" AND EXISTS (SELECT 1 FROM lot_step m WHERE m.lot_id = l.id AND m.material_code = :materialLotId)");
 			params.put("materialLotId", query.materialLotId().strip());
 		}
+		if (query.released() != null) {
+			where.append(" AND (l.released_by IS NOT NULL) = :released");
+			params.put("released", query.released());
+		}
 		boolean byEquipment = StringUtils.hasText(query.equipmentId());
 		if (byEquipment) {
 			where.append("""
@@ -189,7 +210,7 @@ public class LotService {
 				instant(row, "held_at"), optional(Disposition.class, row.getString("disposition")),
 				row.getString("disposed_by"), instant(row, "disposed_at"), row.getString("disposition_note"),
 				instant(row, "started_at"), instant(row, "last_progress_at"), instant(row, "completed_at"),
-				row.getInt("rework_count"));
+				row.getInt("rework_count"), row.getString("released_by"));
 	}
 
 	private static <E extends Enum<E>> E optional(Class<E> type, String name) {

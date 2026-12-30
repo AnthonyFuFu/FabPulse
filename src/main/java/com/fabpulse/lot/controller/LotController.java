@@ -7,16 +7,19 @@ import com.fabpulse.lot.dto.DisposeLotRequest;
 import com.fabpulse.lot.dto.LotQuery;
 import com.fabpulse.lot.dto.LotResponse;
 import com.fabpulse.lot.dto.LotStepResponse;
+import com.fabpulse.lot.dto.ReleaseLotRequest;
 import com.fabpulse.lot.dto.ReworkResponse;
 import com.fabpulse.lot.service.LotService;
 
 import jakarta.validation.Valid;
 
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -32,6 +35,13 @@ public class LotController {
 	@GetMapping
 	PageResponse<LotResponse> search(@Valid LotQuery query) {
 		return lotService.search(query);
+	}
+
+	@PostMapping
+	@ResponseStatus(HttpStatus.CREATED)
+	LotResponse release(@Valid @RequestBody ReleaseLotRequest request) {
+		lotService.release(request);
+		return lotService.get(request.lotId());
 	}
 
 	@GetMapping("/{lotId}")

@@ -87,6 +87,8 @@ fabpulse:
     grace: 1m
     # 超過這段時間沒有任何進度就扣留
     stalled-after: 30m
+    # 人員投的批次最多同時有幾個在生產，避免塞在第一站
+    max-released: 5
   wip:
     # 瓶頸站等待與加工中的批次超過這個數量時，建議暫停投片
     bottleneck-limit: 3

@@ -119,6 +119,8 @@
 
 ## 如何展示
 
+最簡單的方法是網站的「模擬」頁：投入自己的批次看它走完流程，或按按鈕觸發下面的情境。人員投的批次每步約 20 秒，是為了展示而縮短，會讓平均生產週期變短。
+
 模擬器的操作見 [FabPulseSimulator](https://github.com/AnthonyFuFu/FabPulseSimulator)。
 
 | 情境 | 結果 |

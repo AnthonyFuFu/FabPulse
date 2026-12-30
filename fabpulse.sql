@@ -154,8 +154,10 @@ CREATE TABLE IF NOT EXISTS lot (
     started_at       TIMESTAMP WITH TIME ZONE NOT NULL,                        -- 投片時間
     last_progress_at TIMESTAMP WITH TIME ZONE NOT NULL,                        -- 最後一次有進度的時間
     completed_at     TIMESTAMP WITH TIME ZONE,                                 -- 全部完成的時間
+    released_by      VARCHAR(100),                                             -- 投片的人員；自動投入的批次是 NULL
     created_at       TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP -- 建立時間
 );
+ALTER TABLE lot ADD COLUMN IF NOT EXISTS released_by VARCHAR(100);
 CREATE INDEX IF NOT EXISTS idx_lot_status ON lot (status, last_progress_at DESC);
 
 -- 原料批號表：第一次被設備使用時自動登記；停用後，用過的批次會被扣留

@@ -19,6 +19,11 @@ public interface LotRepository extends JpaRepository<Lot, Long> {
 	@Query("select l from Lot l where l.lotCode = :lotCode")
 	Optional<Lot> findForUpdate(String lotCode);
 
+	boolean existsByLotCode(String lotCode);
+
+	@Query("select count(l) from Lot l where l.releasedBy is not null and l.status in (WAITING, PROCESSING)")
+	long countReleasedInProcess();
+
 	@Query("""
 			select l.lotCode from Lot l
 			where (l.status = WAITING and l.queueDeadline < :overdueBefore)

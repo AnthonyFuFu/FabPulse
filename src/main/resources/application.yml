@@ -1,3 +1,56 @@
 spring:
   application:
     name: FabPulse
+  datasource:
+    # 預設值只供本機開發（對應 ApplicationDelivery 的 applications/fabpulse/local）；其他環境一律用環境變數覆蓋
+    url: ${DB_URL:jdbc:postgresql://localhost:5433/fabpulse}
+    username: ${DB_USERNAME:fabpulse}
+    password: ${DB_PASSWORD:fabpulse}
+    hikari:
+      # 資料庫中斷時盡快回報，不讓請求等到預設的 30 秒
+      connection-timeout: 5000
+      data-source-properties:
+        # 單位是秒；網路中斷而沒有回應時，不讓執行緒永遠等待
+        socketTimeout: 30
+  jpa:
+    open-in-view: false
+    hibernate:
+      # 資料表只由 Flyway 建立與修改
+      ddl-auto: validate
+    properties:
+      hibernate.jdbc.time_zone: UTC
+  jackson:
+    datatype:
+      enum:
+        # 狀態與事件類型只接受文字，不接受列舉的順序編號
+        fail-on-numbers-for-enums: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      # 只公開各元件的狀態，不公開連線細節
+      show-components: always
+      show-details: never
+      probes:
+        enabled: true
+
+fabpulse:
+  mqtt:
+    host: ${MQTT_HOST:localhost}
+    port: ${MQTT_PORT:1883}
+    # Broker 沒有要求登入時留空
+    username: ${MQTT_USERNAME:}
+    password: ${MQTT_PASSWORD:}
+    # 固定的 client-id 加上保留的 session，後端重啟期間的訊息由 Broker 暫存；同一時間只能有一個後端使用
+    client-id: ${MQTT_CLIENT_ID:fabpulse-backend}
+    session-expiry: 1h
+    # 尚未確認的訊息上限；資料庫中斷時，其餘訊息留在 Broker
+    receive-maximum: 100
+    retry-delay: 2s
+  event:
+    # 設備時間最多可以比伺服器快多少，超過就拒收
+    max-clock-skew: 5m

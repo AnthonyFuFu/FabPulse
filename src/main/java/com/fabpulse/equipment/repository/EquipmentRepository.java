@@ -1,0 +1,16 @@
+package com.fabpulse.equipment.repository;
+
+import java.util.Optional;
+
+import com.fabpulse.equipment.domain.Equipment;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+
+public interface EquipmentRepository extends JpaRepository<Equipment, Long>, JpaSpecificationExecutor<Equipment> {
+
+	Optional<Equipment> findByEquipmentCode(String equipmentCode);
+
+	Optional<Equipment> findByEquipmentCodeAndLineId(String equipmentCode, String lineId);
+
+}

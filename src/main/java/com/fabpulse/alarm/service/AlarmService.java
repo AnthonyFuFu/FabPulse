@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.time.Instant;
 
 import com.fabpulse.alarm.domain.Alarm;
+import com.fabpulse.alarm.domain.AlarmChanged;
 import com.fabpulse.alarm.domain.AlarmStatus;
 import com.fabpulse.alarm.domain.AlarmType;
 import com.fabpulse.alarm.dto.AcknowledgeAlarmRequest;
@@ -19,6 +20,7 @@ import com.fabpulse.common.exception.ResourceNotFoundException;
 import com.fabpulse.equipment.domain.Equipment;
 import com.fabpulse.equipment.domain.EquipmentStatus;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -33,9 +35,12 @@ public class AlarmService {
 
 	private final Clock clock;
 
-	public AlarmService(AlarmRepository alarmRepository, Clock clock) {
+	private final ApplicationEventPublisher events;
+
+	public AlarmService(AlarmRepository alarmRepository, Clock clock, ApplicationEventPublisher events) {
 		this.alarmRepository = alarmRepository;
 		this.clock = clock;
+		this.events = events;
 	}
 
 	/** 同一台設備的同一種警報解除之前，不會再建立一筆；呼叫端要先鎖住設備。 */
@@ -43,14 +48,18 @@ public class AlarmService {
 	public void raise(Equipment equipment, AlarmType type, String alarmCode, String message, Instant openedAt) {
 		if (alarmRepository.findByEquipmentIdAndAlarmTypeAndStatusNot(equipment.getId(), type, AlarmStatus.RESOLVED)
 			.isEmpty()) {
-			alarmRepository.save(new Alarm(equipment, type, alarmCode, message, openedAt));
+			Alarm alarm = alarmRepository.save(new Alarm(equipment, type, alarmCode, message, openedAt));
+			events.publishEvent(AlarmChanged.from(alarm));
 		}
 	}
 
 	@Transactional(propagation = Propagation.MANDATORY)
 	public void resolveAutomatically(Equipment equipment, AlarmType type, String note, Instant resolvedAt) {
 		alarmRepository.findByEquipmentIdAndAlarmTypeAndStatusNot(equipment.getId(), type, AlarmStatus.RESOLVED)
-			.ifPresent(alarm -> alarm.resolve(SYSTEM, note, resolvedAt));
+			.ifPresent(alarm -> {
+				alarm.resolve(SYSTEM, note, resolvedAt);
+				events.publishEvent(AlarmChanged.from(alarm));
+			});
 	}
 
 	@Transactional(readOnly = true)
@@ -72,6 +81,7 @@ public class AlarmService {
 					? "這筆警報已經由 %s 確認處理。".formatted(alarm.getAcknowledgedBy()) : "這筆警報已經解除。");
 		}
 		alarm.acknowledge(request.acknowledgedBy().strip(), clock.instant());
+		events.publishEvent(AlarmChanged.from(alarm));
 		return AlarmResponse.from(alarm);
 	}
 
@@ -88,6 +98,7 @@ public class AlarmService {
 			throw new ConflictException("設備 %s 還沒恢復，不能解除警報。".formatted(alarm.getEquipment().getEquipmentCode()));
 		}
 		alarm.resolve(request.resolvedBy().strip(), request.resolutionNote().strip(), clock.instant());
+		events.publishEvent(AlarmChanged.from(alarm));
 		return AlarmResponse.from(alarm);
 	}
 

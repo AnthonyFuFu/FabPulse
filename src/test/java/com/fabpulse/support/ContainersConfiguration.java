@@ -19,7 +19,9 @@ public class ContainersConfiguration {
 	@Bean
 	@ServiceConnection
 	PostgreSQLContainer postgres() {
-		return new PostgreSQLContainer("postgres:18-alpine");
+		// 第一次啟動時自動執行 fabpulse.sql，與實際使用的資料庫相同
+		return new PostgreSQLContainer("postgres:18-alpine")
+			.withCopyFileToContainer(MountableFile.forHostPath("fabpulse.sql"), "/docker-entrypoint-initdb.d/fabpulse.sql");
 	}
 
 	@Bean

@@ -6,84 +6,105 @@ import java.util.List;
 
 import com.fabpulse.support.IntegrationTest;
 
-import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.testcontainers.containers.Container.ExecResult;
 import org.testcontainers.postgresql.PostgreSQLContainer;
-import org.testcontainers.utility.MountableFile;
 
-/** 手動執行 fabpulse.sql，要和 Flyway 自動建立的資料庫一樣，而且後端能接著使用。 */
+/** 照 fabpulse.sql 開頭的說明建立一個新的資料庫，確認示範資料前後一致，而且重複執行不會改到資料。 */
 @IntegrationTest
 class DatabaseScriptTest {
 
-	private static final List<String> STRUCTURE = List.of("""
-			SELECT table_name || '.' || column_name || ' ' || data_type || ' ' || is_nullable || ' '
-			       || coalesce(character_maximum_length::text, '') || ' ' || coalesce(column_default, '') || ' '
-			       || coalesce(col_description((table_schema || '.' || table_name)::regclass, ordinal_position), '')
-			FROM information_schema.columns
-			WHERE table_schema = 'public' AND table_name <> 'flyway_schema_history' ORDER BY 1
-			""", """
-			SELECT indexdef FROM pg_indexes
-			WHERE schemaname = 'public' AND tablename <> 'flyway_schema_history' ORDER BY 1
-			""", """
-			SELECT conrelid::regclass || ' ' || conname || ' ' || pg_get_constraintdef(oid) FROM pg_constraint
-			WHERE connamespace = 'public'::regnamespace AND conrelid <> 'flyway_schema_history'::regclass ORDER BY 1
-			""", "SELECT equipment_code || ' ' || name || ' ' || line_id || ' ' || location FROM equipment ORDER BY 1");
+	private static final String DATABASE = "script_test";
+
+	private static final String SCRIPT = "/docker-entrypoint-initdb.d/fabpulse.sql";
 
 	@Autowired
 	private PostgreSQLContainer postgres;
 
-	@Autowired
-	private JdbcClient migrated;
+	private JdbcClient jdbc;
 
-	@Value("${spring.flyway.baseline-version}")
-	private String baselineVersion;
+	@BeforeEach
+	void createDatabase() throws Exception {
+		run("dropdb", "-U", postgres.getUsername(), "--if-exists", DATABASE);
+		run("createdb", "-U", postgres.getUsername(), DATABASE);
+		runScript();
+		jdbc = JdbcClient.create(new DriverManagerDataSource(
+				postgres.getJdbcUrl().replace("/" + postgres.getDatabaseName(), "/" + DATABASE), postgres.getUsername(),
+				postgres.getPassword()));
+	}
 
 	@Test
-	void scriptBuildsTheSameDatabaseAndBackendCanUseIt() throws Exception {
-		postgres.copyFileToContainer(MountableFile.forHostPath("fabpulse.sql"), "/tmp/fabpulse.sql");
-		assertThat(runScript().getExitCode()).isZero();
-
-		var dataSource = new DriverManagerDataSource(
-				postgres.getJdbcUrl().replace("/" + postgres.getDatabaseName(), "/fabpulse"), postgres.getUsername(),
-				postgres.getPassword());
-		JdbcClient scripted = JdbcClient.create(dataSource);
-		long events = count(scripted);
-		assertThat(events).isGreaterThan(800);
-
-		Flyway.configure()
-			.dataSource(dataSource)
-			.locations("classpath:db/migration", "classpath:db/demo")
-			.baselineOnMigrate(true)
-			.baselineVersion(baselineVersion)
-			.load()
-			.migrate();
-
-		for (String sql : STRUCTURE) {
-			assertThat(rows(scripted, sql)).isNotEmpty().isEqualTo(rows(migrated, sql));
-		}
-		assertThat(count(scripted)).isEqualTo(events);
-
-		// 不小心再執行一次時要停止，不能改到資料
-		assertThat(runScript().getExitCode()).isNotZero();
-		assertThat(count(scripted)).isEqualTo(events);
+	void historyIsContinuousAndMatchesCurrentStatus() {
+		assertThat(count("SELECT count(*) FROM equipment_status_history WHERE ended_at IS NULL")).isEqualTo(8);
+		assertThat(count("""
+				SELECT count(*) FROM (
+				    SELECT previous_status, new_status, started_at,
+				           lag(new_status) OVER w AS expected_status, lag(ended_at) OVER w AS expected_start
+				    FROM equipment_status_history WINDOW w AS (PARTITION BY equipment_id ORDER BY started_at)) h
+				WHERE previous_status = new_status OR (expected_status IS NOT NULL
+				  AND (previous_status <> expected_status OR started_at <> expected_start))
+				""")).isZero();
+		assertThat(count("""
+				SELECT count(*) FROM equipment e JOIN equipment_status_history h ON h.equipment_id = e.id
+				WHERE h.ended_at IS NULL AND h.new_status <> e.current_status
+				""")).isZero();
+		assertThat(jdbc.sql("SELECT equipment_code FROM equipment WHERE current_status <> 'RUN'")
+			.query(String.class)
+			.list()).containsExactly("ETCH-02");
 	}
 
-	private ExecResult runScript() throws Exception {
-		return postgres.execInContainer("psql", "-U", postgres.getUsername(), "-d", postgres.getDatabaseName(), "-f",
-				"/tmp/fabpulse.sql");
+	@Test
+	void alarmsCoverEveryHandlingStatusWithoutFutureTimes() {
+		assertThat(count("SELECT count(DISTINCT status) FROM alarm")).isEqualTo(3);
+		assertThat(count("SELECT count(DISTINCT alarm_type) FROM alarm")).isEqualTo(4);
+		assertThat(count("""
+				SELECT count(*) FROM alarm
+				WHERE greatest(opened_at, acknowledged_at, resolved_at) > now() OR resolved_at < opened_at
+				""")).isZero();
 	}
 
-	private static long count(JdbcClient jdbc) {
-		return jdbc.sql("SELECT count(*) FROM equipment_event").query(Long.class).single();
+	@Test
+	void runningAgainKeepsExistingData() throws Exception {
+		List<Long> before = rowCounts();
+		assertThat(before).allMatch(rows -> rows > 0);
+
+		runScript();
+
+		assertThat(rowCounts()).isEqualTo(before);
 	}
 
-	private static List<String> rows(JdbcClient jdbc, String sql) {
-		return jdbc.sql(sql).query(String.class).list();
+	@Test
+	void demoDataIsNotAddedOnceEquipmentHasReported() throws Exception {
+		jdbc.sql("TRUNCATE alarm, equipment_status_history, equipment_event").update();
+		jdbc.sql("""
+				INSERT INTO equipment_event (event_id, equipment_id, line_id, event_type, occurred_at, received_at, sequence, payload_json)
+				SELECT 'real-1', id, line_id, 'HEARTBEAT', now(), now(), 1, '{}' FROM equipment WHERE equipment_code = 'ETCH-01'
+				""").update();
+
+		runScript();
+
+		assertThat(rowCounts()).containsExactly(8L, 1L, 0L, 0L);
+	}
+
+	private List<Long> rowCounts() {
+		return List.of(count("SELECT count(*) FROM equipment"), count("SELECT count(*) FROM equipment_event"),
+				count("SELECT count(*) FROM equipment_status_history"), count("SELECT count(*) FROM alarm"));
+	}
+
+	private long count(String sql) {
+		return jdbc.sql(sql).query(Long.class).single();
+	}
+
+	private void runScript() throws Exception {
+		run("psql", "-U", postgres.getUsername(), "-d", DATABASE, "-v", "ON_ERROR_STOP=1", "-f", SCRIPT);
+	}
+
+	private void run(String... command) throws Exception {
+		var result = postgres.execInContainer(command);
+		assertThat(result.getExitCode()).as(result.getStderr()).isZero();
 	}
 
 }

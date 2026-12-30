@@ -6,10 +6,12 @@ import com.fabpulse.common.dto.PageQuery;
 import com.fabpulse.common.dto.PageResponse;
 import com.fabpulse.equipment.domain.Equipment;
 import com.fabpulse.equipment.domain.EquipmentStatus;
+import com.fabpulse.equipment.domain.EquipmentStatusChanged;
 import com.fabpulse.equipment.domain.EquipmentStatusHistory;
 import com.fabpulse.equipment.dto.StatusHistoryResponse;
 import com.fabpulse.equipment.repository.EquipmentStatusHistoryRepository;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,10 +23,13 @@ public class EquipmentStatusService {
 
 	private final EquipmentStatusHistoryRepository historyRepository;
 
+	private final ApplicationEventPublisher events;
+
 	public EquipmentStatusService(EquipmentService equipmentService,
-			EquipmentStatusHistoryRepository historyRepository) {
+			EquipmentStatusHistoryRepository historyRepository, ApplicationEventPublisher events) {
 		this.equipmentService = equipmentService;
 		this.historyRepository = historyRepository;
+		this.events = events;
 	}
 
 	/** 結束目前這一段狀態並開始下一段；呼叫端要先鎖住設備。 */
@@ -33,8 +38,10 @@ public class EquipmentStatusService {
 		Instant startedAt = historyRepository.findByEquipmentIdAndEndedAtIsNull(equipment.getId())
 			.map(current -> endCurrent(current, changedAt))
 			.orElse(changedAt);
-		historyRepository.save(new EquipmentStatusHistory(equipment, equipment.getCurrentStatus(), status, eventId, startedAt));
+		EquipmentStatus previous = equipment.getCurrentStatus();
+		historyRepository.save(new EquipmentStatusHistory(equipment, previous, status, eventId, startedAt));
 		equipment.changeStatus(status);
+		events.publishEvent(new EquipmentStatusChanged(equipment.getEquipmentCode(), previous, status, startedAt));
 	}
 
 	@Transactional(readOnly = true)

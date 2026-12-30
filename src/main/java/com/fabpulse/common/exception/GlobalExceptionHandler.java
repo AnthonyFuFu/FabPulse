@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
+import org.springframework.web.util.DisconnectedClientHelper;
 
 /** 所有 API 的錯誤都以 RFC 9457 ProblemDetail 回傳；Spring MVC 內建的例外由父類別處理。 */
 @RestControllerAdvice
@@ -43,6 +44,10 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
 	@ExceptionHandler(Exception.class)
 	ProblemDetail handleUnexpected(Exception exception) {
+		if (DisconnectedClientHelper.isClientDisconnectedException(exception)) {
+			// 使用者關閉網頁造成的中斷，不是程式錯誤，也沒有人會收到回應
+			return null;
+		}
 		log.error("Unhandled exception", exception);
 		return ProblemDetail.forStatusAndDetail(HttpStatus.INTERNAL_SERVER_ERROR, "系統發生錯誤，請稍後再試。");
 	}

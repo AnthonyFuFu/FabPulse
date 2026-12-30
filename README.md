@@ -19,7 +19,7 @@ FabPulse 分成四個專案：
 | Milestone 2 | 設備資料與 API、模擬器、MQTT 接收、事件儲存 | 完成 |
 | Milestone 3 | 設備狀態與歷史、四種警報、失聯偵測、警報確認與解除 | 完成 |
 | Milestone 4 | 儀表板、設備列表、設備詳細頁、警報中心（fab-pulse），統計 API | 完成 |
-| Milestone 5 | SSE 即時更新、Prometheus、Grafana | 未開始 |
+| Milestone 5 | SSE 即時推送、Prometheus 指標、Grafana 儀表板、JSON 紀錄 | 完成 |
 | Milestone 6 | Kubernetes 部署與故障演練 | 未開始 |
 
 ## 使用技術
@@ -27,7 +27,7 @@ FabPulse 分成四個專案：
 | 項目 | 版本 |
 |---|---|
 | 後端 | Java 21、Spring Boot 4.2.1 |
-| 資料庫 | PostgreSQL 18，資料表由 Flyway 管理 |
+| 資料庫 | PostgreSQL 18，資料表由 [`fabpulse.sql`](fabpulse.sql) 建立 |
 | MQTT | Mosquitto 2.1（Broker）、HiveMQ MQTT Client 1.4 |
 
 ## 架構
@@ -72,28 +72,72 @@ FabPulse 分成四個專案：
 - 後端、Broker 或資料庫中斷時不檢查失聯；恢復接收後再等 30 秒才開始判斷，避免誤報。
 - 門檻在 `application.yml` 的 `fabpulse.alarm`。
 
+### 即時推送
+
+瀏覽器連到 `/api/v1/stream` 後，設備狀態或警報改變時會收到通知：
+
+| 事件 | 內容 |
+|---|---|
+| `connected` | 連線成功；重新連線時也會收到，前端藉此補查中斷期間的資料 |
+| `equipment-status` | `equipmentId`、`previousStatus`、`newStatus`、`changedAt` |
+| `alarm` | `alarmId`、`equipmentId`、`alarmType`、`severity`、`status` |
+
+- 資料庫交易成功後才推送，被還原的改變不會送出。
+- 每個連線各自排隊傳送，網路慢的瀏覽器不會拖慢事件處理；累積太多時會中斷，由瀏覽器重新連線。
+- 沒有改變時每 15 秒送一次訊號維持連線。最多 200 個連線，超過時回傳 503。
+
+## 監控
+
+本機的 Prometheus 與 Grafana 由 [ApplicationDelivery](https://github.com/AnthonyFuFu/ApplicationDelivery/tree/master/applications/fabpulse) 啟動，儀表板也放在那裡。
+
+| 指標 | 說明 |
+|---|---|
+| `fabpulse_mqtt_connected` | 是否已連上 MQTT Broker |
+| `fabpulse_mqtt_messages_received_total` | 從 MQTT 收到的訊息 |
+| `fabpulse_mqtt_messages_rejected_total` | 拒收的訊息，依 `reason` 分類 |
+| `fabpulse_equipment_events_processed_total` | 處理完成的訊息，`result` 為 `STORED`、`DUPLICATE`、`REJECTED` |
+| `fabpulse_event_processing_duration_seconds` | 處理一筆訊息的時間 |
+| `fabpulse_event_delivery_lag_seconds` | 事件發生到後端收到的時間 |
+| `fabpulse_event_database_errors_total` | 處理訊息時，因為資料庫無法使用而重試的次數 |
+| `fabpulse_equipment_current_state` | 各狀態的設備數，每 10 秒更新；資料庫無法使用時為 `NaN` |
+| `fabpulse_equipment_status_changes_total` | 設備改變成各狀態的次數 |
+| `fabpulse_open_alarms` | 還沒解除的警報數，依 `type` 與 `status` 分類 |
+| `fabpulse_alarms_raised_total` | 建立的警報，依 `type` 分類 |
+| `fabpulse_stream_connections` | 目前的即時推送連線數 |
+
+另外有 Spring Boot 內建的 HTTP、JVM 與資料庫連線池指標。標籤不放設備代碼，避免指標數量隨設備增加；個別設備的歷史由資料庫查詢。
+
+服務指標（SLI）與計算方式如下。目標值（SLO）等 Milestone 6 部署後依實測結果訂定。
+
+| SLI | 計算方式 |
+|---|---|
+| API 成功率 | `http_server_requests_seconds_count` 中不是 5xx 的比例 |
+| API 回應時間 | `http_server_requests_seconds` 的第 95 百分位 |
+| 事件處理成功比例 | `fabpulse_equipment_events_processed_total` 中不是 `REJECTED` 的比例 |
+| 事件處理延遲 | `fabpulse_event_delivery_lag_seconds` 與 `fabpulse_event_processing_duration_seconds` 的第 95 百分位 |
+
+`prod` 環境的紀錄輸出成 JSON（Elastic Common Schema），包含 `equipmentId`、`alarmId`、`reason` 等欄位，方便日後集中查詢；其他環境維持一般文字。還沒有整合 OpenSearch，因為目前的環境沒有架設。
+
 ## 啟動
 
 需要 Java 21、PostgreSQL 16 以上與 MQTT Broker（Mosquitto 2.1）。
 
 ### 1. 建立資料庫
 
-執行一次 [`fabpulse.sql`](fabpulse.sql)，依序建立資料庫、資料表、8 台虛構設備，以及最近 7 天的假資料：
+先建立資料庫，再執行 [`fabpulse.sql`](fabpulse.sql)，依序建立資料表、8 台虛構設備，以及最近 7 天的假資料：
 
 ```bash
-psql -U postgres -f fabpulse.sql
+createdb -U postgres fabpulse
+psql -U postgres -d fabpulse -v ON_ERROR_STOP=1 -f fabpulse.sql
 ```
 
-用 pgAdmin 或 DBeaver 時，照檔案開頭的說明分兩步執行。
+也可以用 pgAdmin 或 DBeaver 連到 `fabpulse` 資料庫後，執行整份檔案。
 
-只建立空的資料庫 `fabpulse` 也可以，後端第一次啟動時會由 Flyway 自動建立同樣的內容（`src/main/resources/db/`）。已經用 `fabpulse.sql` 建好的資料庫，Flyway 不會重複建立。
+整個專案只有這一份 SQL，可以重複執行，已經有的資料會保留。後端啟動時只檢查欄位是否符合，沒有先執行就會啟動失敗。
 
-假資料的時間以建立當下往回推算。想要重新產生，照 `fabpulse.sql` 開頭的說明刪除資料庫再執行一次。
+假資料的時間以執行當下往回推算。想要重新產生，先停止後端，執行 `dropdb -U postgres fabpulse`，再照上面的步驟做一次。
 
-修改資料表時：
-
-1. 新增下一個版本的 `V` 檔案；已經執行過的 `V` 檔案不能修改，否則啟動時會檢查失敗。
-2. 把同樣的內容加進 `fabpulse.sql`，並把 `application.yml` 的 `baseline-version` 改成新的版本。
+修改資料表時，直接改 `fabpulse.sql`，已經在使用的資料庫要另外執行對應的 `ALTER TABLE`。
 
 ### 2. 選擇環境
 
@@ -102,7 +146,7 @@ psql -U postgres -f fabpulse.sql
 | 環境 | 資料庫 |
 |---|---|
 | `local`（預設）、`r5-2600-windows`、`r5-2600-wsl`、`i5-10400f-windows`、`hx370-windows`、`mac` | 自己安裝的 PostgreSQL，`localhost:5432` |
-| `docker` | 由 Docker Compose 啟動，`localhost:5433`，不需要執行 `fabpulse.sql` |
+| `docker` | 由 Docker Compose 啟動，`localhost:5433`，第一次啟動時自動執行 `fabpulse.sql` |
 | `prod` | 全部由環境變數提供，缺少時無法啟動 |
 
 各台開發機的資料庫密碼寫在各自的區塊，和自己安裝時設定的不同就改那一行。
@@ -160,6 +204,8 @@ psql -U postgres -d fabpulse -c "SELECT received_at, reason, detail FROM rejecte
 | GET | `/api/v1/alarms/{alarmId}` | 單一警報 |
 | POST | `/api/v1/alarms/{alarmId}/acknowledge` | 確認處理，內容為 `{"acknowledgedBy": "operator-01"}` |
 | POST | `/api/v1/alarms/{alarmId}/resolve` | 解除，內容為 `{"resolvedBy": "operator-01", "resolutionNote": "處理說明"}` |
+| GET | `/api/v1/stream` | 即時推送設備狀態與警報的改變（SSE） |
+| GET | `/actuator/prometheus` | 監控指標，只供內部的 Prometheus 讀取 |
 | GET | `/actuator/health` | 後端、資料庫與 MQTT 的狀態 |
 | GET | `/actuator/health/liveness` | 程式是否存活 |
 | GET | `/actuator/health/readiness` | 是否可以接受請求 |

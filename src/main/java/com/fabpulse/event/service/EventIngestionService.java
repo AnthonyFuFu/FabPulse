@@ -1,6 +1,7 @@
 package com.fabpulse.event.service;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 
 import com.fabpulse.event.domain.RejectedMessage;
 import com.fabpulse.event.domain.RejectionReason;
@@ -33,17 +34,33 @@ public class EventIngestionService {
 
 	private final RejectedMessageRepository rejectedMessageRepository;
 
+	private final EventMetrics metrics;
+
 	EventIngestionService(EventMessageParser parser, EventProcessor eventProcessor,
-			EquipmentEventRepository eventRepository, RejectedMessageRepository rejectedMessageRepository) {
+			EquipmentEventRepository eventRepository, RejectedMessageRepository rejectedMessageRepository,
+			EventMetrics metrics) {
 		this.parser = parser;
 		this.eventProcessor = eventProcessor;
 		this.eventRepository = eventRepository;
 		this.rejectedMessageRepository = rejectedMessageRepository;
+		this.metrics = metrics;
 	}
 
 	public IngestionResult ingest(IncomingMessage incoming) {
+		long startedAt = System.nanoTime();
+		IngestionResult result = handle(incoming);
+		metrics.processed(result, Duration.ofNanos(System.nanoTime() - startedAt));
+		return result;
+	}
+
+	private IngestionResult handle(IncomingMessage incoming) {
 		try {
-			return store(incoming, parser.parse(incoming));
+			EventMessage message = parser.parse(incoming);
+			IngestionResult result = store(incoming, message);
+			if (result == IngestionResult.STORED) {
+				metrics.delivered(Duration.between(message.occurredAt(), incoming.receivedAt()));
+			}
+			return result;
 		}
 		catch (RejectedMessageException exception) {
 			reject(incoming, exception);
@@ -66,10 +83,14 @@ public class EventIngestionService {
 	}
 
 	private void reject(IncomingMessage incoming, RejectedMessageException exception) {
-		log.warn("Rejected message from {}: {} {}", incoming.source(), exception.reason(), exception.getMessage());
+		log.atWarn()
+			.addKeyValue("source", incoming.source())
+			.addKeyValue("reason", exception.reason())
+			.log("Rejected message from {}: {} {}", incoming.source(), exception.reason(), exception.getMessage());
 		rejectedMessageRepository.save(new RejectedMessage(incoming.source(),
 				new String(incoming.payload(), StandardCharsets.UTF_8), exception.reason(), exception.getMessage(),
 				incoming.receivedAt()));
+		metrics.rejected(exception.reason());
 	}
 
 }

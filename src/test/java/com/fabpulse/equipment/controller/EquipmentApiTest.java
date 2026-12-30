@@ -10,11 +10,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fabpulse.support.IntegrationTest;
+import com.fabpulse.support.TestDatabase;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 
 @IntegrationTest
@@ -24,6 +27,11 @@ class EquipmentApiTest {
 
 	@Autowired
 	private MockMvc mvc;
+
+	@BeforeEach
+	void clearDemoData(@Autowired JdbcClient jdbc) {
+		TestDatabase.reset(jdbc);
+	}
 
 	@Test
 	void listsSeededEquipmentInPages() throws Exception {

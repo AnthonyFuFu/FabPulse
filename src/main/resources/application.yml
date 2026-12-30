@@ -16,17 +16,10 @@ spring:
         # 單位是秒；網路中斷而沒有回應時，不讓執行緒永遠等待
         socketTimeout: 30
 
-  # 啟動時自動建立資料表；db/demo 是展示用的假資料，只在資料庫還沒有任何事件時寫入
-  flyway:
-    locations: classpath:db/migration,classpath:db/demo
-    # 資料庫已經用 fabpulse.sql 建好時，從下一個版本開始執行；版本要與 fabpulse.sql 包含的最後一版相同
-    baseline-on-migrate: true
-    baseline-version: 5
-
   jpa:
     open-in-view: false
     hibernate:
-      # 資料表只由 Flyway 建立與修改
+      # 資料表由 fabpulse.sql 建立；啟動時只檢查欄位是否符合，不會修改
       ddl-auto: validate
     properties:
       hibernate.jdbc.time_zone: UTC
@@ -40,7 +33,8 @@ management:
   endpoints:
     web:
       exposure:
-        include: health
+        # prometheus 只給監控系統從內部讀取，前端的 nginx 不會對外轉送
+        include: health,prometheus
   endpoint:
     health:
       # 只公開各元件的狀態，不公開連線細節
@@ -48,6 +42,13 @@ management:
       show-details: never
       probes:
         enabled: true
+  metrics:
+    tags:
+      application: fabpulse
+    distribution:
+      # 用來計算回應時間的百分位數
+      slo:
+        http.server.requests: 10ms,25ms,50ms,100ms,250ms,500ms,1s,2500ms,5s
 
 fabpulse:
   mqtt:
@@ -74,6 +75,13 @@ fabpulse:
     # 在這段時間內，RUN 與 DOWN 互相切換達到次數，建立頻繁切換警報
     flapping-window: 5m
     flapping-changes: 6
+  stream:
+    # 沒有新資料時也定期送出訊號，維持連線
+    heartbeat: 15s
+    max-connections: 200
+  monitoring:
+    # 多久更新一次設備狀態與警報數的指標
+    refresh-interval: 10s
 
 # ------------------------------
 # Custom Environment
@@ -174,3 +182,9 @@ spring:
     url: ${DB_URL}
     username: ${DB_USERNAME}
     password: ${DB_PASSWORD}
+
+# 正式環境的紀錄輸出成 JSON（Elastic Common Schema），方便日後集中查詢
+logging:
+  structured:
+    format:
+      console: ecs

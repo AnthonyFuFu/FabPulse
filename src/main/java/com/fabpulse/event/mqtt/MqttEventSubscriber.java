@@ -10,12 +10,16 @@ import java.util.concurrent.TimeUnit;
 
 import com.fabpulse.event.dto.IncomingMessage;
 import com.fabpulse.event.service.EventIngestionService;
+import com.fabpulse.event.service.EventMetrics;
 import com.fabpulse.event.service.MessageReceiver;
 import com.hivemq.client.mqtt.MqttGlobalPublishFilter;
 import com.hivemq.client.mqtt.datatypes.MqttQos;
 import com.hivemq.client.mqtt.mqtt5.Mqtt5AsyncClient;
 import com.hivemq.client.mqtt.mqtt5.Mqtt5Client;
 import com.hivemq.client.mqtt.mqtt5.message.publish.Mqtt5Publish;
+
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -42,6 +46,8 @@ class MqttEventSubscriber implements SmartLifecycle, MessageReceiver {
 
 	private final Clock clock;
 
+	private final EventMetrics metrics;
+
 	private Mqtt5AsyncClient client;
 
 	private ExecutorService worker;
@@ -50,10 +56,15 @@ class MqttEventSubscriber implements SmartLifecycle, MessageReceiver {
 
 	private volatile Instant receivingSince;
 
-	MqttEventSubscriber(MqttProperties properties, EventIngestionService ingestionService, Clock clock) {
+	MqttEventSubscriber(MqttProperties properties, EventIngestionService ingestionService, Clock clock,
+			EventMetrics metrics, MeterRegistry registry) {
 		this.properties = properties;
 		this.ingestionService = ingestionService;
 		this.clock = clock;
+		this.metrics = metrics;
+		Gauge.builder("fabpulse.mqtt.connected", () -> isConnected() ? 1 : 0)
+			.description("是否已連上 MQTT Broker")
+			.register(registry);
 	}
 
 	@Override
@@ -149,6 +160,7 @@ class MqttEventSubscriber implements SmartLifecycle, MessageReceiver {
 	}
 
 	private void handle(Mqtt5Publish publish) {
+		metrics.received();
 		String topic = publish.getTopic().toString();
 		EquipmentTopic equipment = EquipmentTopic.parse(topic);
 		var incoming = new IncomingMessage(topic, equipment.lineId(), equipment.equipmentId(),
@@ -170,6 +182,7 @@ class MqttEventSubscriber implements SmartLifecycle, MessageReceiver {
 			}
 			catch (DataAccessException | TransactionException exception) {
 				receivingSince = null;
+				metrics.databaseUnavailable();
 				log.warn("Database unavailable, retrying message from {}: {}", incoming.source(),
 						exception.getMostSpecificCause().toString());
 				if (!waitBeforeRetry()) {

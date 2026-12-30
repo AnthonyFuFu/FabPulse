@@ -12,12 +12,13 @@ public record EquipmentResponse(
 		String location,
 		EquipmentStatus currentStatus,
 		Instant lastEventAt,
-		Instant lastReceivedAt) {
+		Instant lastReceivedAt,
+		long unresolvedAlarmCount) {
 
-	public static EquipmentResponse from(Equipment equipment) {
+	public static EquipmentResponse from(Equipment equipment, long unresolvedAlarmCount) {
 		return new EquipmentResponse(equipment.getEquipmentCode(), equipment.getName(), equipment.getLineId(),
 				equipment.getLocation(), equipment.getCurrentStatus(), equipment.getLastEventAt(),
-				equipment.getLastReceivedAt());
+				equipment.getLastReceivedAt(), unresolvedAlarmCount);
 	}
 
 }

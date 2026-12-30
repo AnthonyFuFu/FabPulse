@@ -18,7 +18,7 @@ FabPulse 分成四個專案：
 | Milestone 1 | 專案骨架：前端、後端、資料庫、健康檢查、本機環境 | 完成 |
 | Milestone 2 | 設備資料與 API、模擬器、MQTT 接收、事件儲存 | 完成 |
 | Milestone 3 | 設備狀態與歷史、四種警報、失聯偵測、警報確認與解除 | 完成 |
-| Milestone 4 | 儀表板、設備列表、設備詳細頁、警報中心（fab-pulse） | 未開始 |
+| Milestone 4 | 儀表板、設備列表、設備詳細頁、警報中心（fab-pulse），統計 API | 完成 |
 | Milestone 5 | SSE 即時更新、Prometheus、Grafana | 未開始 |
 | Milestone 6 | Kubernetes 部署與故障演練 | 未開始 |
 
@@ -78,22 +78,22 @@ FabPulse 分成四個專案：
 
 ### 1. 建立資料庫
 
-執行一次 [`fabpulse.sql`](fabpulse.sql)，建立空的資料庫 `fabpulse`：
+執行一次 [`fabpulse.sql`](fabpulse.sql)，依序建立資料庫、資料表、8 台虛構設備，以及最近 7 天的假資料：
 
 ```bash
 psql -U postgres -f fabpulse.sql
 ```
 
-資料表與假資料不用手動建立，後端啟動時會自動執行：
+用 pgAdmin 或 DBeaver 時，照檔案開頭的說明分兩步執行。
 
-| 路徑 | 內容 |
-|---|---|
-| `src/main/resources/db/migration/` | 資料表與 8 台虛構設備 |
-| `src/main/resources/db/demo/` | 展示用的假資料：最近 7 天的狀態歷史、事件與警報 |
+只建立空的資料庫 `fabpulse` 也可以，後端第一次啟動時會由 Flyway 自動建立同樣的內容（`src/main/resources/db/`）。已經用 `fabpulse.sql` 建好的資料庫，Flyway 不會重複建立。
 
-假資料只在資料庫還沒有任何事件時寫入，時間以第一次啟動當下往回推算。想要重新產生，照 `fabpulse.sql` 最後的說明刪除資料庫再重建。
+假資料的時間以建立當下往回推算。想要重新產生，照 `fabpulse.sql` 開頭的說明刪除資料庫再執行一次。
 
-已經執行過的 `V` 開頭檔案不能修改，要改資料表就新增下一個版本，否則啟動時會檢查失敗。
+修改資料表時：
+
+1. 新增下一個版本的 `V` 檔案；已經執行過的 `V` 檔案不能修改，否則啟動時會檢查失敗。
+2. 把同樣的內容加進 `fabpulse.sql`，並把 `application.yml` 的 `baseline-version` 改成新的版本。
 
 ### 2. 選擇環境
 
@@ -150,8 +150,12 @@ psql -U postgres -d fabpulse -c "SELECT received_at, reason, detail FROM rejecte
 |---|---|---|
 | GET | `/api/v1/equipment` | 設備清單 |
 | GET | `/api/v1/equipment/{equipmentId}` | 單一設備 |
-| GET | `/api/v1/equipment/{equipmentId}/events` | 設備事件，最新發生的在前；可用 `page`、`size` |
+| GET | `/api/v1/equipment/{equipmentId}/events` | 設備事件，最新發生的在前；可用 `eventType`（可用逗號填多個）、`page`、`size` |
 | GET | `/api/v1/equipment/{equipmentId}/status-history` | 狀態歷史，最新的在前；`endedAt` 是 null 代表目前的狀態 |
+| GET | `/api/v1/equipment/{equipmentId}/metrics` | 一段時間內的運行、閒置、停機時間與狀態時間軸 |
+| GET | `/api/v1/equipment/{equipmentId}/readings` | 一段時間內的溫度與壓力，依時段平均，大約 120 點以內 |
+| GET | `/api/v1/lines` | 產線代碼 |
+| GET | `/api/v1/dashboard` | 總覽頁的摘要：設備狀態、警報數、最近的狀態變化、最近 1 小時的訊息狀況 |
 | GET | `/api/v1/alarms` | 警報清單，最新的在前 |
 | GET | `/api/v1/alarms/{alarmId}` | 單一警報 |
 | POST | `/api/v1/alarms/{alarmId}/acknowledge` | 確認處理，內容為 `{"acknowledgedBy": "operator-01"}` |
@@ -180,6 +184,12 @@ psql -U postgres -d fabpulse -c "SELECT received_at, reason, detail FROM rejecte
 | `alarmType` | 上面警報規則表的四種 |
 | `from`、`to` | 建立時間的範圍，例如 `2026-05-15T00:00:00Z`；包含 `from`，不包含 `to` |
 | `page`、`size` | 與設備清單相同 |
+
+`metrics` 與 `readings` 可以用 `from`、`to` 指定範圍，格式與警報相同；沒有填就是最近 24 小時，最多 31 天，`to` 是未來時間時只算到現在。統計方式：
+
+- 時間依狀態歷史計算，跨越範圍的那一段只算範圍內的部分；四種狀態加起來等於整段時間，沒有紀錄的時間算 `UNKNOWN`。
+- `averageRecoverySeconds`：範圍內開始的停機，到下一次 `RUN` 的平均時間；還沒恢復的不列入。
+- `averageAcknowledgeSeconds`：範圍內建立的警報，到有人確認的平均時間；還沒確認的不列入。
 
 目前的狀態不允許操作時回傳 409，例如警報已經被其他人確認。
 

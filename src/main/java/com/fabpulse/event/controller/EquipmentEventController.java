@@ -1,7 +1,7 @@
 package com.fabpulse.event.controller;
 
-import com.fabpulse.common.dto.PageQuery;
 import com.fabpulse.common.dto.PageResponse;
+import com.fabpulse.event.dto.EventQuery;
 import com.fabpulse.event.dto.EventResponse;
 import com.fabpulse.event.service.EventQueryService;
 
@@ -21,7 +21,7 @@ public class EquipmentEventController {
 	}
 
 	@GetMapping("/api/v1/equipment/{equipmentId}/events")
-	PageResponse<EventResponse> findByEquipment(@PathVariable String equipmentId, @Valid PageQuery query) {
+	PageResponse<EventResponse> findByEquipment(@PathVariable String equipmentId, @Valid EventQuery query) {
 		return eventQueryService.findByEquipment(equipmentId, query);
 	}
 

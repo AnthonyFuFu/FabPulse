@@ -19,6 +19,9 @@ spring:
   # 啟動時自動建立資料表；db/demo 是展示用的假資料，只在資料庫還沒有任何事件時寫入
   flyway:
     locations: classpath:db/migration,classpath:db/demo
+    # 資料庫已經用 fabpulse.sql 建好時，從下一個版本開始執行；版本要與 fabpulse.sql 包含的最後一版相同
+    baseline-on-migrate: true
+    baseline-version: 5
 
   jpa:
     open-in-view: false

@@ -20,7 +20,7 @@ FabPulse 分成四個專案：
 | Milestone 3 | 設備狀態與歷史、四種警報、失聯偵測、警報確認與解除 | 完成 |
 | Milestone 4 | 儀表板、設備列表、設備詳細頁、警報中心（fab-pulse），統計 API | 完成 |
 | Milestone 5 | SSE 即時推送、Prometheus 指標、Grafana 儀表板、JSON 紀錄 | 完成 |
-| Milestone 6 | Kubernetes 部署與故障演練 | 未開始 |
+| Milestone 6 | CI、Kubernetes 部署設定、故障演練 | 進行中：本機演練完成 5 項，尚未部署 |
 
 ## 使用技術
 
@@ -117,6 +117,14 @@ FabPulse 分成四個專案：
 | 事件處理延遲 | `fabpulse_event_delivery_lag_seconds` 與 `fabpulse_event_processing_duration_seconds` 的第 95 百分位 |
 
 `prod` 環境的紀錄輸出成 JSON（Elastic Common Schema），包含 `equipmentId`、`alarmId`、`reason` 等欄位，方便日後集中查詢；其他環境維持一般文字。還沒有整合 OpenSearch，因為目前的環境沒有架設。
+
+## 故障演練
+
+在本機環境實測 Broker 中斷、後端重啟、資料庫中斷、大量錯誤訊息與設備停止回報，現象、處理方式與恢復時間見 [docs/incident-drills.md](docs/incident-drills.md)。
+
+## 部署
+
+GitHub Actions 執行測試、檢查相依套件、建置 Image，並在 `master` 建立版本 tag `1.0.N`。Kubernetes 設定集中在 [ApplicationDelivery](https://github.com/AnthonyFuFu/ApplicationDelivery/tree/master/applications/fabpulse)，由 Argo CD 同步。
 
 ## 啟動
 
@@ -265,5 +273,5 @@ psql -U postgres -d fabpulse -c "SELECT received_at, reason, detail FROM rejecte
 ## 目前的限制
 
 - 還沒有登入功能，確認與解除警報的人員名稱由請求提供，沒有驗證身分。
-- 事件與被拒收的訊息會一直累積，還沒有自動清理。
-- 同一時間只能執行一個後端，因為 MQTT 的 client ID 是固定的。
+- 定期回報、感測數值與被拒收的訊息只保留 14 天（`fabpulse.event.retention`），每小時清理一次；狀態與警報的紀錄不會刪除。
+- 後端只使用一個副本，因為 MQTT 的 client ID 是固定的。更新版本時新舊兩個會短暫並存、輪流接收，實測 60 秒沒有遺失訊息。

@@ -2,12 +2,14 @@ package com.fabpulse.common.exception;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -40,6 +42,13 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 	@ExceptionHandler(OptimisticLockingFailureException.class)
 	ProblemDetail handleConcurrentUpdate(OptimisticLockingFailureException exception) {
 		return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, "資料剛被其他人更新，請重新整理後再試。");
+	}
+
+	/** 資料庫中斷是暫時的，回傳 503 讓呼叫端與監控能和程式錯誤分開。 */
+	@ExceptionHandler({ DataAccessResourceFailureException.class, CannotCreateTransactionException.class })
+	ProblemDetail handleDatabaseUnavailable(Exception exception) {
+		log.warn("Database unavailable: {}", exception.toString());
+		return ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE, "資料庫暫時無法使用，請稍後再試。");
 	}
 
 	@ExceptionHandler(Exception.class)

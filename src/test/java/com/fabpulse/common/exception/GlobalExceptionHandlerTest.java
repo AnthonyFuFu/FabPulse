@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -37,6 +38,13 @@ class GlobalExceptionHandlerTest {
 	}
 
 	@Test
+	void databaseOutageReturnsServiceUnavailable() throws Exception {
+		mvc.perform(get("/database"))
+			.andExpect(status().isServiceUnavailable())
+			.andExpect(jsonPath("$.detail").value("資料庫暫時無法使用，請稍後再試。"));
+	}
+
+	@Test
 	void unsupportedMethodUsesSameFormat() throws Exception {
 		mvc.perform(post("/fail"))
 			.andExpect(status().isMethodNotAllowed())
@@ -50,6 +58,11 @@ class GlobalExceptionHandlerTest {
 		@GetMapping("/fail")
 		String fail() {
 			throw new IllegalStateException("internal secret");
+		}
+
+		@GetMapping("/database")
+		String databaseUnavailable() {
+			throw new CannotCreateTransactionException("connection refused");
 		}
 
 	}

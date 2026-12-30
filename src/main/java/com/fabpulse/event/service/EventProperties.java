@@ -9,6 +9,6 @@ import org.springframework.validation.annotation.Validated;
 
 @Validated
 @ConfigurationProperties("fabpulse.event")
-public record EventProperties(@NotNull Duration maxClockSkew) {
+public record EventProperties(@NotNull Duration maxClockSkew, @NotNull Duration retention) {
 
 }

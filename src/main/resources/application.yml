@@ -66,6 +66,8 @@ fabpulse:
   event:
     # 設備時間最多可以比伺服器快多少，超過就拒收
     max-clock-skew: 5m
+    # 定期回報、感測數值與被拒收的訊息保留多久；狀態與警報的紀錄不會刪除
+    retention: 14d
   alarm:
     # 超過這段時間沒有回報就判定失聯
     offline-after: 30s

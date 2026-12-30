@@ -35,7 +35,7 @@ class EventMessageParserTest {
 
 	private final EventMessageParser parser = new EventMessageParser(
 			JsonMapper.builder().enable(EnumFeature.FAIL_ON_NUMBERS_FOR_ENUMS).build(), validator,
-			new EventProperties(Duration.ofMinutes(5)));
+			new EventProperties(Duration.ofMinutes(5), Duration.ofDays(14)));
 
 	@Test
 	void readsSpecificationExample() {

@@ -4,14 +4,18 @@ import java.nio.charset.StandardCharsets;
 
 import com.fabpulse.alarm.service.AlarmRules;
 import com.fabpulse.equipment.domain.Equipment;
+import com.fabpulse.equipment.domain.EquipmentStatus;
 import com.fabpulse.equipment.repository.EquipmentRepository;
 import com.fabpulse.equipment.service.EquipmentStatusService;
 import com.fabpulse.event.domain.EquipmentEvent;
+import com.fabpulse.event.domain.EventType;
 import com.fabpulse.event.domain.ProcessingStatus;
 import com.fabpulse.event.domain.RejectionReason;
 import com.fabpulse.event.dto.EventMessage;
 import com.fabpulse.event.dto.IncomingMessage;
 import com.fabpulse.event.repository.EquipmentEventRepository;
+import com.fabpulse.lot.dto.LotReport;
+import com.fabpulse.lot.service.LotTracker;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -32,12 +36,15 @@ class EventProcessor {
 
 	private final AlarmRules alarmRules;
 
+	private final LotTracker lotTracker;
+
 	EventProcessor(EquipmentRepository equipmentRepository, EquipmentEventRepository eventRepository,
-			EquipmentStatusService statusService, AlarmRules alarmRules) {
+			EquipmentStatusService statusService, AlarmRules alarmRules, LotTracker lotTracker) {
 		this.equipmentRepository = equipmentRepository;
 		this.eventRepository = eventRepository;
 		this.statusService = statusService;
 		this.alarmRules = alarmRules;
+		this.lotTracker = lotTracker;
 	}
 
 	@Transactional
@@ -64,8 +71,28 @@ class EventProcessor {
 				statusService.change(equipment, message.status(), event.getId(), message.occurredAt());
 				alarmRules.onStatusChanged(equipment, message.occurredAt(), incoming.receivedAt(), message.data());
 			}
+			if (message.eventType() == EventType.METRIC_REPORTED && message.status() == EquipmentStatus.RUN) {
+				alarmRules.onReading(equipment, message.data(), incoming.receivedAt());
+			}
 		}
+		trackLot(equipment, message);
 		return IngestionResult.STORED;
+	}
+
+	private void trackLot(Equipment equipment, EventMessage message) {
+		if (message.eventType() != EventType.LOT_STARTED && message.eventType() != EventType.LOT_COMPLETED) {
+			return;
+		}
+		LotReport report = LotReport.from(message.data()).orElseThrow();
+		if (!lotTracker.isKnownStep(report.stepNo())) {
+			throw new RejectedMessageException(RejectionReason.INVALID_FIELD, "製程流程沒有第 %d 步".formatted(report.stepNo()));
+		}
+		if (message.eventType() == EventType.LOT_STARTED) {
+			lotTracker.onStarted(equipment, report, message.occurredAt());
+		}
+		else {
+			lotTracker.onCompleted(report, message.occurredAt());
+		}
 	}
 
 }

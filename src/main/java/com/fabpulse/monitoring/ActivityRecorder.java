@@ -5,6 +5,9 @@ import com.fabpulse.alarm.domain.AlarmStatus;
 import com.fabpulse.alarm.domain.AlarmType;
 import com.fabpulse.equipment.domain.EquipmentStatus;
 import com.fabpulse.equipment.domain.EquipmentStatusChanged;
+import com.fabpulse.lot.domain.HoldReason;
+import com.fabpulse.lot.domain.LotChanged;
+import com.fabpulse.lot.domain.LotStatus;
 
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -14,7 +17,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionalEventListener;
 
-/** 狀態與警報改變時，留下紀錄並累計次數；交易成功後才執行，不會記到被還原的改變。 */
+/** 狀態、警報與批次改變時，留下紀錄並累計次數；交易成功後才執行，不會記到被還原的改變。 */
 @Component
 class ActivityRecorder {
 
@@ -29,6 +32,9 @@ class ActivityRecorder {
 		}
 		for (AlarmType type : AlarmType.values()) {
 			raisedAlarms(type);
+		}
+		for (HoldReason reason : HoldReason.values()) {
+			heldLots(reason);
 		}
 	}
 
@@ -54,6 +60,25 @@ class ActivityRecorder {
 			.addKeyValue("alarmType", change.alarmType())
 			.addKeyValue("alarmStatus", change.status())
 			.log("Alarm {} {} of {} is {}", change.alarmId(), change.alarmType(), change.equipmentId(), change.status());
+	}
+
+	/** 一般的進度很頻繁，只記錄扣留。 */
+	@TransactionalEventListener
+	void onLotChanged(LotChanged change) {
+		if (change.status() == LotStatus.HOLD) {
+			heldLots(change.holdReason()).increment();
+			log.atWarn()
+				.addKeyValue("lotId", change.lotId())
+				.addKeyValue("holdReason", change.holdReason())
+				.log("Lot {} is on hold: {}", change.lotId(), change.holdReason());
+		}
+	}
+
+	private Counter heldLots(HoldReason reason) {
+		return Counter.builder("fabpulse.lots.held")
+			.description("被扣留的批次")
+			.tag("reason", reason.name())
+			.register(registry);
 	}
 
 	private Counter statusChanges(EquipmentStatus status) {

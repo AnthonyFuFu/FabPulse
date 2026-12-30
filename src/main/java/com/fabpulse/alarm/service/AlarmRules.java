@@ -3,6 +3,7 @@ package com.fabpulse.alarm.service;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 import com.fabpulse.alarm.domain.AlarmType;
 import com.fabpulse.equipment.domain.Equipment;
@@ -49,6 +50,25 @@ public class AlarmRules {
 		if (changes >= properties.flappingChanges()) {
 			alarmService.raise(equipment, AlarmType.STATUS_FLAPPING, null, "%d 分鐘內在 RUN 與 DOWN 之間切換 %d 次"
 				.formatted(properties.flappingWindow().toMinutes(), changes), receivedAt);
+		}
+	}
+
+	/** 同一次回報有多個數值超出界限時，寫在同一筆警報。 */
+	public void onReading(Equipment equipment, Map<String, Object> data, Instant receivedAt) {
+		if (data == null) {
+			return;
+		}
+		String violations = properties.controlLimits()
+			.entrySet()
+			.stream()
+			.filter(limit -> data.get(limit.getKey()) instanceof Number value
+					&& limit.getValue().isViolatedBy(value.doubleValue()))
+			.map(limit -> "%s %s，管制界限 %.1f～%.1f".formatted(limit.getValue().label(), data.get(limit.getKey()),
+					limit.getValue().lower(), limit.getValue().upper()))
+			.sorted()
+			.collect(Collectors.joining("；"));
+		if (!violations.isEmpty()) {
+			alarmService.raise(equipment, AlarmType.PROCESS_OUT_OF_CONTROL, null, violations, receivedAt);
 		}
 	}
 

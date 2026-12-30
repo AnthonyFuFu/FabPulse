@@ -47,7 +47,7 @@ public class DashboardService {
 		Map<EquipmentStatus, Long> statusCounts = statusCounts();
 		long total = statusCounts.values().stream().mapToLong(Long::longValue).sum();
 		return new DashboardResponse(total, statusCounts, countAlarms("OPEN"), countAlarms("ACKNOWLEDGED"),
-				recentStatusChanges(), messageQuality());
+				countLots("WAITING", "PROCESSING"), countLots("HOLD"), recentStatusChanges(), messageQuality());
 	}
 
 	private Map<EquipmentStatus, Long> statusCounts() {
@@ -65,6 +65,13 @@ public class DashboardService {
 	private long countAlarms(String status) {
 		return jdbc.sql("SELECT count(*) FROM alarm WHERE status = :status")
 			.param("status", status)
+			.query(Long.class)
+			.single();
+	}
+
+	private long countLots(String... statuses) {
+		return jdbc.sql("SELECT count(*) FROM lot WHERE status IN (:statuses)")
+			.param("statuses", List.of(statuses))
 			.query(Long.class)
 			.single();
 	}

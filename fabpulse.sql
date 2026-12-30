@@ -1,6 +1,6 @@
 -- FabPulse 資料庫（PostgreSQL 16 以上）
 --
--- 整個專案只有這一份 SQL，由上往下依序建立資料表、登記設備、寫入示範資料。
+-- 整個專案只有這一份 SQL，由上往下依序建立資料表、登記設備與製程流程、寫入示範資料。
 -- 第一次使用先建立資料庫，再執行這份檔案：
 --     createdb -U postgres fabpulse
 --     psql -U postgres -d fabpulse -v ON_ERROR_STOP=1 -f fabpulse.sql
@@ -41,8 +41,9 @@ CREATE TABLE IF NOT EXISTS equipment_event (
     event_id          VARCHAR(100) NOT NULL UNIQUE,                            -- 事件編號，由設備產生；重複送達時只保留一筆
     equipment_id      BIGINT       NOT NULL REFERENCES equipment(id),          -- 設備
     line_id           VARCHAR(50)  NOT NULL,                                   -- 事件發生時所屬的產線
-    event_type        VARCHAR(30)  NOT NULL                                    -- 種類：定期回報 / 狀態改變 / 警報發生 / 警報解除 / 感測數值
-                      CHECK (event_type IN ('HEARTBEAT', 'STATUS_CHANGED', 'ALARM_RAISED', 'ALARM_CLEARED', 'METRIC_REPORTED')),
+    event_type        VARCHAR(30)  NOT NULL                                    -- 種類：定期回報 / 狀態改變 / 警報發生 / 警報解除 / 感測數值 / 批次開始 / 批次完成
+                      CHECK (event_type IN ('HEARTBEAT', 'STATUS_CHANGED', 'ALARM_RAISED', 'ALARM_CLEARED', 'METRIC_REPORTED',
+                                             'LOT_STARTED', 'LOT_COMPLETED')),
     reported_status   VARCHAR(20)                                              -- 設備回報的狀態
                       CHECK (reported_status IN ('RUN', 'IDLE', 'DOWN')),
     occurred_at       TIMESTAMP WITH TIME ZONE NOT NULL,                       -- 事件發生時間（設備的時間）
@@ -95,8 +96,9 @@ CREATE INDEX IF NOT EXISTS idx_history_started  ON equipment_status_history (sta
 CREATE TABLE IF NOT EXISTS alarm (
     id              BIGSERIAL PRIMARY KEY,                                     -- 自動遞增主鍵
     equipment_id    BIGINT       NOT NULL REFERENCES equipment(id),            -- 設備
-    alarm_type      VARCHAR(30)  NOT NULL                                      -- 種類：停機 / 失聯 / 事件延遲 / 頻繁切換
-                    CHECK (alarm_type IN ('EQUIPMENT_DOWN', 'EQUIPMENT_OFFLINE', 'EVENT_DELAYED', 'STATUS_FLAPPING')),
+    alarm_type      VARCHAR(30)  NOT NULL                                      -- 種類：停機 / 失聯 / 事件延遲 / 頻繁切換 / 製程超出管制界限
+                    CHECK (alarm_type IN ('EQUIPMENT_DOWN', 'EQUIPMENT_OFFLINE', 'EVENT_DELAYED', 'STATUS_FLAPPING',
+                                          'PROCESS_OUT_OF_CONTROL')),
     severity        VARCHAR(20)  NOT NULL                                      -- 嚴重程度：CRITICAL 嚴重 / MAJOR 重要 / MINOR 輕微
                     CHECK (severity IN ('CRITICAL', 'MAJOR', 'MINOR')),
     status          VARCHAR(20)  NOT NULL DEFAULT 'OPEN'                       -- 處理狀態
@@ -119,7 +121,58 @@ CREATE INDEX IF NOT EXISTS idx_alarm_opened    ON alarm (opened_at DESC, id DESC
 CREATE INDEX IF NOT EXISTS idx_alarm_equipment ON alarm (equipment_id, opened_at DESC);
 
 -- ════════════════════════════════════════════════════════════════
--- 三、設備（虛構，代碼要與 FabPulseSimulator 的設定一致）
+-- 三、製程流程與批次資料表
+-- ════════════════════════════════════════════════════════════════
+
+-- 製程流程表：每個批次依序做完的步驟
+CREATE TABLE IF NOT EXISTS process_step (
+    step_no           INTEGER      PRIMARY KEY CHECK (step_no > 0),            -- 第幾步，從 1 開始連續編號
+    name              VARCHAR(100) NOT NULL,                                   -- 步驟名稱
+    equipment_group   VARCHAR(20)  NOT NULL,                                   -- 使用的設備種類，等於設備代碼的開頭 (e.g. ETCH)
+    recipe            VARCHAR(50)  NOT NULL,                                   -- 正確的配方
+    max_queue_minutes INTEGER      CHECK (max_queue_minutes > 0)               -- 上一步完成後，最晚幾分鐘內要開始；NULL 代表沒有限制
+);
+
+-- 批次表：一起加工的一批晶圓與目前進度
+CREATE TABLE IF NOT EXISTS lot (
+    id               BIGSERIAL PRIMARY KEY,                                    -- 自動遞增主鍵
+    lot_code         VARCHAR(50)  NOT NULL UNIQUE,                             -- 批次編號
+    wafer_count      INTEGER      NOT NULL DEFAULT 25,                         -- 晶圓片數
+    status           VARCHAR(20)  NOT NULL                                     -- 狀態：等待 / 加工中 / 扣留 / 完成 / 已判定
+                     CHECK (status IN ('WAITING', 'PROCESSING', 'HOLD', 'COMPLETED', 'CLOSED')),
+    current_step_no  INTEGER      NOT NULL REFERENCES process_step(step_no),   -- 等待或正在進行的步驟
+    queue_deadline   TIMESTAMP WITH TIME ZONE,                                 -- 最晚開始這一步的時間；NULL 代表沒有限制
+    hold_reason      VARCHAR(30)                                               -- 扣留原因：等待超時 / 步驟設備或配方不符 / 太久沒有進度
+                     CHECK (hold_reason IN ('QUEUE_TIME_EXCEEDED', 'MISPROCESS', 'STALLED')),
+    hold_message     VARCHAR(500),                                             -- 扣留說明
+    held_at          TIMESTAMP WITH TIME ZONE,                                 -- 扣留時間
+    disposition      VARCHAR(20)                                               -- 判定：重工 / 報廢 / 可以使用
+                     CHECK (disposition IN ('REWORK', 'SCRAP', 'USE_AS_IS')),
+    disposed_by      VARCHAR(100),                                             -- 判定的人員
+    disposed_at      TIMESTAMP WITH TIME ZONE,                                 -- 判定時間
+    disposition_note VARCHAR(500),                                             -- 判定說明
+    started_at       TIMESTAMP WITH TIME ZONE NOT NULL,                        -- 投片時間
+    last_progress_at TIMESTAMP WITH TIME ZONE NOT NULL,                        -- 最後一次有進度的時間
+    completed_at     TIMESTAMP WITH TIME ZONE,                                 -- 全部完成的時間
+    created_at       TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP -- 建立時間
+);
+CREATE INDEX IF NOT EXISTS idx_lot_status ON lot (status, last_progress_at DESC);
+
+-- 批次加工紀錄表：哪個批次、哪一步、在哪台設備、用了什麼配方
+CREATE TABLE IF NOT EXISTS lot_step (
+    id           BIGSERIAL PRIMARY KEY,                                        -- 自動遞增主鍵
+    lot_id       BIGINT      NOT NULL REFERENCES lot(id),                      -- 批次
+    step_no      INTEGER     NOT NULL REFERENCES process_step(step_no),        -- 第幾步
+    equipment_id BIGINT      NOT NULL REFERENCES equipment(id),                -- 設備
+    recipe       VARCHAR(50) NOT NULL,                                         -- 設備回報實際使用的配方
+    started_at   TIMESTAMP WITH TIME ZONE NOT NULL,                            -- 開始時間
+    ended_at     TIMESTAMP WITH TIME ZONE                                      -- 完成時間；NULL 代表還沒完成
+);
+CREATE INDEX IF NOT EXISTS idx_lot_step_lot       ON lot_step (lot_id, step_no);
+CREATE INDEX IF NOT EXISTS idx_lot_step_equipment ON lot_step (equipment_id, started_at DESC);
+
+-- ════════════════════════════════════════════════════════════════
+-- 四、設備（虛構，代碼要與 FabPulseSimulator 的設定一致）
 -- ════════════════════════════════════════════════════════════════
 
 INSERT INTO equipment (equipment_code, name, line_id, location) VALUES
@@ -135,19 +188,44 @@ INSERT INTO equipment (equipment_code, name, line_id, location) VALUES
     ('ETCH-03', '蝕刻機 3 號', 'LINE-03', 'E 區'),
     ('CVD-02', '化學氣相沉積機 2 號', 'LINE-03', 'F 區'),
     ('CMP-02', '化學機械研磨機 2 號', 'LINE-03', 'F 區'),
-    ('LITHO-04', '曝光機 4 號', 'LINE-04', 'G 區'),
-    ('ETCH-04', '蝕刻機 4 號', 'LINE-04', 'G 區'),
+    ('WET-01', '濕式清洗機 1 號', 'LINE-04', 'G 區'),
+    ('FURN-01', '氧化爐管 1 號', 'LINE-04', 'G 區'),
     ('PVD-02', '物理氣相沉積機 2 號', 'LINE-04', 'H 區'),
     ('IMP-02', '離子植入機 2 號', 'LINE-04', 'H 區')
 ON CONFLICT DO NOTHING;
 
 -- ════════════════════════════════════════════════════════════════
--- 四、示範資料：最近 30 天的警報、事件、狀態歷史
+-- 五、製程流程（要與 FabPulseSimulator 的設定一致）
+-- ════════════════════════════════════════════════════════════════
+-- 簡化的 CMOS 前段流程；實際的流程有數百步，同一種設備會重複使用很多次。
+-- 哪些步驟有等待時限，依據 docs/fab-scenarios.md 的文獻；分鐘數是配合展示速度的設定，不是真實製程的數值。
+
+INSERT INTO process_step (step_no, name, equipment_group, recipe, max_queue_minutes) VALUES
+    (1, '爐管前清洗', 'WET', 'WET-PREOX', NULL),
+    (2, '墊氧化層成長', 'FURN', 'FURN-PADOX', 10),
+    (3, '氮化矽沉積', 'CVD', 'CVD-SIN', NULL),
+    (4, '淺溝槽曝光', 'LITHO', 'LITHO-STI', NULL),
+    (5, '淺溝槽蝕刻', 'ETCH', 'ETCH-STI', 10),
+    (6, '溝槽氧化物填充', 'CVD', 'CVD-OXFILL', NULL),
+    (7, '溝槽平坦化', 'CMP', 'CMP-STI', NULL),
+    (8, '井區曝光', 'LITHO', 'LITHO-WELL', NULL),
+    (9, '井區離子植入', 'IMP', 'IMP-WELL', NULL),
+    (10, '閘極氧化前清洗', 'WET', 'WET-PREGATE', NULL),
+    (11, '閘極氧化', 'FURN', 'FURN-GATEOX', 10),
+    (12, '多晶矽沉積', 'CVD', 'CVD-POLY', NULL),
+    (13, '閘極曝光', 'LITHO', 'LITHO-GATE', NULL),
+    (14, '閘極蝕刻', 'ETCH', 'ETCH-GATE', 10),
+    (15, '金屬沉積', 'PVD', 'PVD-METAL', NULL),
+    (16, '金屬平坦化', 'CMP', 'CMP-METAL', NULL)
+ON CONFLICT DO NOTHING;
+
+-- ════════════════════════════════════════════════════════════════
+-- 六、示範資料：最近 30 天的警報、事件、狀態歷史
 -- ════════════════════════════════════════════════════════════════
 -- 全部是虛構內容，時間以執行當下往回推算，事件編號以 demo- 開頭。
 -- 只在還沒有任何事件時寫入，已經收過設備訊息的資料庫不會受影響。
 
--- 失聯、延遲、頻繁切換的警報；停機警報在下方依狀態歷史建立
+-- 失聯、延遲、頻繁切換、超出管制界限的警報；停機警報在下方依狀態歷史建立
 INSERT INTO alarm (equipment_id, alarm_type, severity, status, message, opened_at, acknowledged_at, acknowledged_by,
                    resolved_at, resolved_by, resolution_note)
 SELECT e.id, d.alarm_type, d.severity, d.status, d.message,
@@ -163,11 +241,13 @@ FROM (VALUES
     ('CMP-02', 'EVENT_DELAYED', 'MINOR', 'RESOLVED', '事件延遲 140 秒才送達', 24310, 24290, 'operator-03', 24255, 'operator-03', '已重新啟動設備的通訊模組'),
     ('ETCH-01', 'EQUIPMENT_OFFLINE', 'MAJOR', 'RESOLVED', '超過 30 秒沒有回報', 20870, 20866, 'operator-01', 20849, 'system', '設備已恢復回報'),
     ('PVD-02', 'STATUS_FLAPPING', 'MAJOR', 'RESOLVED', '5 分鐘內在 RUN 與 DOWN 之間切換 8 次', 16540, 16533, 'operator-02', 16470, 'operator-02', '已調整傳送機構的定位'),
-    ('LITHO-04', 'EVENT_DELAYED', 'MINOR', 'RESOLVED', '事件延遲 66 秒才送達', 12100, 12075, 'operator-03', 12060, 'operator-03', '網路壅塞，已恢復正常'),
+    ('WET-01', 'EVENT_DELAYED', 'MINOR', 'RESOLVED', '事件延遲 66 秒才送達', 12100, 12075, 'operator-03', 12060, 'operator-03', '網路壅塞，已恢復正常'),
     ('CVD-01', 'EQUIPMENT_OFFLINE', 'MAJOR', 'RESOLVED', '超過 30 秒沒有回報', 8730, NULL, NULL, 8726, 'system', '設備已恢復回報'),
     ('PVD-01', 'EQUIPMENT_OFFLINE', 'MAJOR', 'RESOLVED', '超過 30 秒沒有回報', 5760, 5758, 'operator-01', 5751, 'system', '設備已恢復回報'),
     ('LITHO-01', 'EQUIPMENT_OFFLINE', 'MAJOR', 'RESOLVED', '超過 30 秒沒有回報', 2880, NULL, NULL, 2877, 'system', '設備已恢復回報'),
     ('CMP-01', 'STATUS_FLAPPING', 'MAJOR', 'ACKNOWLEDGED', '5 分鐘內在 RUN 與 DOWN 之間切換 7 次', 300, 290, 'operator-02', NULL, NULL, NULL),
+    ('ETCH-03', 'PROCESS_OUT_OF_CONTROL', 'MAJOR', 'RESOLVED', '溫度 69.4，管制界限 61.4～68.6', 9420, 9411, 'operator-01', 9350, 'operator-01', '已校正溫度感測器並重新確認'),
+    ('CVD-01', 'PROCESS_OUT_OF_CONTROL', 'MAJOR', 'OPEN', '壓力 13.4，管制界限 10.8～13.2', 130, NULL, NULL, NULL, NULL, NULL),
     ('PVD-02', 'EVENT_DELAYED', 'MINOR', 'ACKNOWLEDGED', '事件延遲 110 秒才送達', 185, 170, 'operator-03', NULL, NULL, NULL),
     ('LITHO-03', 'STATUS_FLAPPING', 'MAJOR', 'OPEN', '5 分鐘內在 RUN 與 DOWN 之間切換 6 次', 75, NULL, NULL, NULL, NULL, NULL),
     ('IMP-01', 'EVENT_DELAYED', 'MINOR', 'OPEN', '事件延遲 95 秒才送達', 50, NULL, NULL, NULL, NULL, NULL)
@@ -206,8 +286,8 @@ FROM (
             ('ETCH-03', 7, 5),
             ('CVD-02', 1, 18),
             ('CMP-02', 5, 2),
-            ('LITHO-04', 7, 14),
-            ('ETCH-04', 3, 20),
+            ('WET-01', 7, 14),
+            ('FURN-01', 3, 20),
             ('PVD-02', 1, 8),
             ('IMP-02', 5, 13)
         ) AS d(code, first_step, extra_minutes)
@@ -294,6 +374,68 @@ FROM (
 ) m
 WHERE NOT EXISTS (SELECT 1 FROM equipment_event WHERE event_type = 'METRIC_REPORTED')
 ORDER BY m.measured_at;
+
+-- 批次：每 80 分鐘投入一批，大多數順利完成，少數被扣留
+INSERT INTO lot (lot_code, status, current_step_no, hold_reason, hold_message, disposition, disposed_by, disposition_note,
+                 started_at, last_progress_at)
+SELECT 'DEMO-' || LPAD(n::TEXT, 4, '0'), COALESCE(d.status, 'COMPLETED'), COALESCE(d.step_no, 16), d.reason, d.message,
+       d.disposition, d.operator, d.note, t.started_at, t.started_at
+FROM generate_series(1, 130) AS n
+CROSS JOIN LATERAL (
+    SELECT date_trunc('second', CURRENT_TIMESTAMP) - (120 + (130 - n) * 80) * INTERVAL '1 minute' AS started_at
+) t
+LEFT JOIN (VALUES
+    -- step_no 是被扣留時等待或正在進行的步驟
+    (17, 'CLOSED', 11, 'QUEUE_TIME_EXCEEDED', '超過 10 分鐘還沒開始第 11 步（閘極氧化）', 'REWORK', 'operator-02', '表面可能已生成原生氧化層，重新清洗'),
+    (41, 'CLOSED', 5, 'QUEUE_TIME_EXCEEDED', '超過 10 分鐘還沒開始第 5 步（淺溝槽蝕刻）', 'REWORK', 'operator-01', '去除光阻後重新曝光'),
+    (58, 'CLOSED', 14, 'MISPROCESS', '第 14 步的配方應該是 ETCH-GATE，實際使用 ETCH-STI', 'SCRAP', 'operator-03', '閘極蝕刻深度錯誤，無法重工'),
+    (83, 'CLOSED', 2, 'QUEUE_TIME_EXCEEDED', '超過 10 分鐘還沒開始第 2 步（墊氧化層成長）', 'USE_AS_IS', 'operator-02', '量測氧化層厚度在規格內'),
+    (102, 'CLOSED', 7, 'STALLED', '第 7 步超過 30 分鐘沒有進度，請確認晶圓實際的位置', 'USE_AS_IS', 'operator-01', '晶圓在設備旁等待，已確認數量正確'),
+    (124, 'HOLD', 9, 'MISPROCESS', '第 9 步的配方應該是 IMP-WELL，實際使用 IMP-TEST', NULL, NULL, NULL),
+    (128, 'HOLD', 11, 'QUEUE_TIME_EXCEEDED', '超過 10 分鐘還沒開始第 11 步（閘極氧化）', NULL, NULL, NULL)
+) AS d(lot_no, status, step_no, reason, message, disposition, operator, note) ON d.lot_no = n
+WHERE NOT EXISTS (SELECT 1 FROM lot)
+  AND NOT EXISTS (SELECT 1 FROM equipment_event WHERE event_id NOT LIKE 'demo-%')
+ORDER BY n;
+
+-- 批次加工紀錄：每 6 分鐘左右做一步，每步 3 分鐘；同種設備輪流使用，優先選擇當時正在運轉的
+INSERT INTO lot_step (lot_id, step_no, equipment_id, recipe, started_at, ended_at)
+SELECT l.id, p.step_no, e.id,
+       CASE WHEN l.hold_reason = 'MISPROCESS' AND p.step_no = l.current_step_no
+            THEN split_part(l.hold_message, '實際使用 ', 2) ELSE p.recipe END,
+       t.started_at, t.started_at + INTERVAL '3 minutes'
+FROM lot l
+JOIN process_step p ON p.step_no < l.current_step_no OR l.status = 'COMPLETED' OR l.hold_reason = 'MISPROCESS' AND p.step_no = l.current_step_no
+CROSS JOIN LATERAL (
+    SELECT l.started_at + ((p.step_no - 1) * 6 + l.id * p.step_no % 3) * INTERVAL '1 minute' AS started_at
+) t
+CROSS JOIN LATERAL (
+    SELECT q.id FROM equipment q
+    LEFT JOIN equipment_status_history h ON h.equipment_id = q.id AND h.started_at <= t.started_at
+                                            AND (h.ended_at IS NULL OR h.ended_at > t.started_at)
+    WHERE q.equipment_code LIKE p.equipment_group || '-%'
+    ORDER BY h.new_status = 'RUN' DESC NULLS LAST, (q.id + l.id + p.step_no) % 3, q.id
+    LIMIT 1
+) e
+WHERE l.lot_code LIKE 'DEMO-%'
+  AND NOT EXISTS (SELECT 1 FROM lot_step)
+ORDER BY t.started_at;
+
+-- 依加工紀錄補上批次的完成、扣留與判定時間
+UPDATE lot l
+SET last_progress_at = CASE WHEN l.hold_reason = 'MISPROCESS' THEN s.started_at ELSE s.ended_at END,
+    completed_at     = CASE WHEN l.status = 'COMPLETED' THEN s.ended_at END,
+    queue_deadline   = CASE WHEN l.hold_reason = 'QUEUE_TIME_EXCEEDED' THEN s.ended_at + INTERVAL '10 minutes' END,
+    held_at          = h.held_at,
+    disposed_at      = CASE WHEN l.status = 'CLOSED' THEN h.held_at + INTERVAL '35 minutes' END
+FROM (SELECT DISTINCT ON (lot_id) lot_id, started_at, ended_at FROM lot_step ORDER BY lot_id, step_no DESC) s
+CROSS JOIN LATERAL (
+    SELECT CASE hold_reason WHEN 'MISPROCESS' THEN s.started_at
+                                    WHEN 'QUEUE_TIME_EXCEEDED' THEN s.ended_at + INTERVAL '11 minutes'
+                                    WHEN 'STALLED' THEN s.ended_at + INTERVAL '30 minutes' END AS held_at
+    FROM lot WHERE id = s.lot_id
+) h
+WHERE s.lot_id = l.id AND l.lot_code LIKE 'DEMO-%' AND l.last_progress_at = l.started_at;
 
 -- 設備的目前狀態：取自還沒結束的狀態歷史與最後一筆事件；已經收過訊息的設備不變
 UPDATE equipment e

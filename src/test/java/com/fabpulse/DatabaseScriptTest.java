@@ -59,7 +59,7 @@ class DatabaseScriptTest {
 	@Test
 	void alarmsCoverEveryHandlingStatusWithoutFutureTimes() {
 		assertThat(count("SELECT count(DISTINCT status) FROM alarm")).isEqualTo(3);
-		assertThat(count("SELECT count(DISTINCT alarm_type) FROM alarm")).isEqualTo(4);
+		assertThat(count("SELECT count(DISTINCT alarm_type) FROM alarm")).isEqualTo(5);
 		assertThat(count("""
 				SELECT count(*) FROM alarm
 				WHERE greatest(opened_at, acknowledged_at, resolved_at) > now() OR resolved_at < opened_at
@@ -80,6 +80,31 @@ class DatabaseScriptTest {
 	}
 
 	@Test
+	void demoLotsFollowTheRoute() {
+		assertThat(count("SELECT count(*) FROM lot")).isEqualTo(130);
+		assertThat(count("SELECT count(*) FROM lot WHERE status = 'HOLD'")).isEqualTo(2);
+		assertThat(count("SELECT count(DISTINCT hold_reason) FROM lot")).isEqualTo(3);
+		assertThat(count("""
+				SELECT count(*) FROM lot
+				WHERE last_progress_at < started_at OR greatest(completed_at, held_at, disposed_at) > now()
+				   OR (status IN ('HOLD', 'CLOSED')) <> (held_at IS NOT NULL) OR (status = 'CLOSED') <> (disposed_at IS NOT NULL)
+				   OR (status = 'COMPLETED') <> (completed_at IS NOT NULL)
+				""")).isZero();
+		// 做過的步驟連續、設備種類正確，沒有被扣留的批次也沒有超過等待時限
+		assertThat(count("""
+				SELECT count(*) FROM (
+				    SELECT s.*, l.status, p.equipment_group, p.max_queue_minutes, e.equipment_code,
+				           lag(s.step_no, 1, 0) OVER w AS previous_step, lag(s.ended_at) OVER w AS previous_end
+				    FROM lot_step s JOIN lot l ON l.id = s.lot_id JOIN process_step p ON p.step_no = s.step_no
+				    JOIN equipment e ON e.id = s.equipment_id
+				    WINDOW w AS (PARTITION BY s.lot_id ORDER BY s.step_no)) t
+				WHERE step_no <> previous_step + 1 OR started_at <= previous_end
+				   OR equipment_code NOT LIKE equipment_group || '-%'
+				   OR started_at > previous_end + max_queue_minutes * INTERVAL '1 minute'
+				""")).isZero();
+	}
+
+	@Test
 	void runningAgainKeepsExistingData() throws Exception {
 		List<Long> before = rowCounts();
 		assertThat(before).allMatch(rows -> rows > 0);
@@ -91,7 +116,7 @@ class DatabaseScriptTest {
 
 	@Test
 	void demoDataIsNotAddedOnceEquipmentHasReported() throws Exception {
-		jdbc.sql("TRUNCATE alarm, equipment_status_history, equipment_event").update();
+		jdbc.sql("TRUNCATE alarm, equipment_status_history, equipment_event, lot, lot_step").update();
 		jdbc.sql("""
 				INSERT INTO equipment_event (event_id, equipment_id, line_id, event_type, occurred_at, received_at, sequence, payload_json)
 				SELECT 'real-1', id, line_id, 'HEARTBEAT', now(), now(), 1, '{}' FROM equipment WHERE equipment_code = 'ETCH-01'
@@ -99,12 +124,13 @@ class DatabaseScriptTest {
 
 		runScript();
 
-		assertThat(rowCounts()).containsExactly(16L, 1L, 0L, 0L);
+		assertThat(rowCounts()).containsExactly(16L, 1L, 0L, 0L, 0L, 0L);
 	}
 
 	private List<Long> rowCounts() {
 		return List.of(count("SELECT count(*) FROM equipment"), count("SELECT count(*) FROM equipment_event"),
-				count("SELECT count(*) FROM equipment_status_history"), count("SELECT count(*) FROM alarm"));
+				count("SELECT count(*) FROM equipment_status_history"), count("SELECT count(*) FROM alarm"), count("SELECT count(*) FROM lot"),
+				count("SELECT count(*) FROM lot_step"));
 	}
 
 	private long count(String sql) {

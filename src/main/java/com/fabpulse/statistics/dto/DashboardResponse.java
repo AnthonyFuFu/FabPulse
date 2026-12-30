@@ -12,6 +12,8 @@ public record DashboardResponse(
 		Map<EquipmentStatus, Long> statusCounts,
 		long openAlarmCount,
 		long acknowledgedAlarmCount,
+		long lotsInProcess,
+		long lotsOnHold,
 		List<StatusChange> recentStatusChanges,
 		MessageQuality messageQuality) {
 

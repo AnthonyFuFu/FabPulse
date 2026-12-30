@@ -20,6 +20,7 @@ FabPulse 分成四個專案：
 | Milestone 3 | 設備狀態與歷史、四種警報、失聯偵測、警報確認與解除 | 完成 |
 | Milestone 4 | 儀表板、設備列表、設備詳細頁、警報中心（fab-pulse），統計 API | 完成 |
 | Milestone 5 | SSE 即時推送、Prometheus 指標、Grafana 儀表板、JSON 紀錄 | 完成 |
+| 批次與製程異常 | 批次追蹤、等待時限、配方檢查、製程管制界限，依據見 [docs/fab-scenarios.md](docs/fab-scenarios.md) | 完成，還沒部署到正式站 |
 | Milestone 6 | CI、Kubernetes 部署設定、故障演練 | 已部署，6 項故障演練完成；SLO 待累積實際資料後訂定 |
 
 ## 使用技術
@@ -51,8 +52,9 @@ FabPulse 分成四個專案：
 4. 存進 `equipment_event`，同時保留事件發生時間與實際收到時間。
 5. 比目前狀態新的事件才會更新設備狀態與狀態歷史；較舊的事件只留下紀錄，標示為 `STALE`。
 6. 依規則建立或自動解除警報。
+7. 批次開始或完成的事件會更新批次進度，並與製程流程比對。
 
-第 3 到 6 步在同一個交易完成，並鎖住這台設備，不會只做到一半。
+第 3 到 7 步在同一個交易完成，並鎖住這台設備，不會只做到一半。
 
 無法處理的訊息存進 `rejected_message` 並註明原因，不影響後面的訊息。
 
@@ -66,21 +68,38 @@ FabPulse 分成四個專案：
 | `EQUIPMENT_OFFLINE` 失聯 | MAJOR | 超過 30 秒沒有回報，狀態改為 `UNKNOWN` | 恢復回報後自動解除 |
 | `EVENT_DELAYED` 延遲 | MINOR | 事件發生後超過 1 分鐘才送達 | 由人員解除 |
 | `STATUS_FLAPPING` 頻繁切換 | MAJOR | 5 分鐘內在 RUN 與 DOWN 之間切換 6 次 | 由人員解除 |
+| `PROCESS_OUT_OF_CONTROL` 製程超出管制界限 | MAJOR | 運轉中的溫度或壓力超出目標值加減 3 個標準差 | 由人員解除 |
 
 - 處理順序是 `OPEN → ACKNOWLEDGED → RESOLVED`，要先確認才能解除；設備還沒恢復時不能解除停機警報。
 - 同一台設備的同一種警報解除之前，不會重複建立，由資料庫的唯一索引保證。
 - 後端、Broker 或資料庫中斷時不檢查失聯；恢復接收後再等 30 秒才開始判斷，避免誤報。
 - 門檻在 `application.yml` 的 `fabpulse.alarm`。
 
+### 批次與扣留
+
+批次（25 片晶圓）依 `process_step` 的 16 步前進，設備以 `LOT_STARTED`、`LOT_COMPLETED` 事件回報，`data` 包含 `lotId`、`stepNo`、`recipe`。發現下列情況時扣留：
+
+| 扣留原因 | 條件 |
+|---|---|
+| `QUEUE_TIME_EXCEEDED` | 上一步完成後，超過製程允許的時間還沒開始下一步 |
+| `MISPROCESS` | 步驟順序、設備種類或配方與流程不符，或上一步沒有完成的紀錄 |
+| `STALLED` | 超過 30 分鐘沒有任何進度 |
+
+- 狀態是 `WAITING`、`PROCESSING` 交替到 `COMPLETED`；被扣留時是 `HOLD`，由人員判定重工、報廢或可以使用後變成 `CLOSED`。
+- 判定只留下紀錄，不會派工或控制設備。
+- 門檻在 `application.yml` 的 `fabpulse.lot` 與 `fabpulse.alarm.control-limits`；每一步的時限在 `process_step`。
+- 每一項的文獻依據，以及還沒有做的部分，見 [docs/fab-scenarios.md](docs/fab-scenarios.md)。
+
 ### 即時推送
 
-瀏覽器連到 `/api/v1/stream` 後，設備狀態或警報改變時會收到通知：
+瀏覽器連到 `/api/v1/stream` 後，設備狀態、警報或批次改變時會收到通知：
 
 | 事件 | 內容 |
 |---|---|
 | `connected` | 連線成功；重新連線時也會收到，前端藉此補查中斷期間的資料 |
 | `equipment-status` | `equipmentId`、`previousStatus`、`newStatus`、`changedAt` |
 | `alarm` | `alarmId`、`equipmentId`、`alarmType`、`severity`、`status` |
+| `lot` | `lotId`、`status`、`holdReason` |
 
 - 資料庫交易成功後才推送，被還原的改變不會送出。
 - 每個連線各自排隊傳送，網路慢的瀏覽器不會拖慢事件處理；累積太多時會中斷，由瀏覽器重新連線。
@@ -103,6 +122,7 @@ FabPulse 分成四個專案：
 | `fabpulse_equipment_status_changes_total` | 設備改變成各狀態的次數 |
 | `fabpulse_open_alarms` | 還沒解除的警報數，依 `type` 與 `status` 分類 |
 | `fabpulse_alarms_raised_total` | 建立的警報，依 `type` 分類 |
+| `fabpulse_lots_held_total` | 被扣留的批次，依 `reason` 分類 |
 | `fabpulse_stream_connections` | 目前的即時推送連線數 |
 
 另外有 Spring Boot 內建的 HTTP、JVM 與資料庫連線池指標。標籤不放設備代碼，避免指標數量隨設備增加；個別設備的歷史由資料庫查詢。
@@ -124,7 +144,7 @@ FabPulse 分成四個專案：
 
 ## 部署
 
-網址：https://fabpulse.anthonyfu.duckdns.org 。還沒有登入功能，所以對外只能查看，不能處理警報。
+網址：https://fabpulse.anthonyfu.duckdns.org 。還沒有登入功能，所以對外只能查看，不能處理警報或判定批次。
 
 GitHub Actions 執行測試、檢查相依套件、建置 Image，並在 `master` 建立版本 tag `1.0.N`。Kubernetes 設定集中在 [ApplicationDelivery](https://github.com/AnthonyFuFu/ApplicationDelivery/tree/master/applications/fabpulse)，由 Argo CD 同步。
 
@@ -147,7 +167,7 @@ psql -U postgres -d fabpulse -v ON_ERROR_STOP=1 -f fabpulse.sql
 
 假資料的時間以執行當下往回推算。想要重新產生，先停止後端，執行 `dropdb -U postgres fabpulse`，再照上面的步驟做一次。
 
-修改資料表時，直接改 `fabpulse.sql`，已經在使用的資料庫要另外執行對應的 `ALTER TABLE`。
+修改資料表時，直接改 `fabpulse.sql`，已經在使用的資料庫要另外執行對應的 `ALTER TABLE`。加入批次功能之前建立的資料庫，因為事件與警報的種類有增加，請重新建立。
 
 ### 2. 選擇環境
 
@@ -214,7 +234,11 @@ psql -U postgres -d fabpulse -c "SELECT received_at, reason, detail FROM rejecte
 | GET | `/api/v1/alarms/{alarmId}` | 單一警報 |
 | POST | `/api/v1/alarms/{alarmId}/acknowledge` | 確認處理，內容為 `{"acknowledgedBy": "operator-01"}` |
 | POST | `/api/v1/alarms/{alarmId}/resolve` | 解除，內容為 `{"resolvedBy": "operator-01", "resolutionNote": "處理說明"}` |
-| GET | `/api/v1/stream` | 即時推送設備狀態與警報的改變（SSE） |
+| GET | `/api/v1/lots` | 批次清單，扣留中與期限最近的在前 |
+| GET | `/api/v1/lots/{lotId}` | 單一批次 |
+| GET | `/api/v1/lots/{lotId}/steps` | 完整流程，以及每一步實際的設備、配方與等待時間 |
+| POST | `/api/v1/lots/{lotId}/dispose` | 判定扣留的批次，內容為 `{"disposition": "REWORK", "disposedBy": "operator-01", "note": "判定說明"}` |
+| GET | `/api/v1/stream` | 即時推送設備狀態、警報與批次的改變（SSE） |
 | GET | `/actuator/prometheus` | 監控指標，只供內部的 Prometheus 讀取 |
 | GET | `/actuator/health` | 後端、資料庫與 MQTT 的狀態 |
 | GET | `/actuator/health/liveness` | 程式是否存活 |
@@ -237,8 +261,18 @@ psql -U postgres -d fabpulse -c "SELECT received_at, reason, detail FROM rejecte
 | `equipmentId` | 設備代碼，完全相符 |
 | `status` | `OPEN`、`ACKNOWLEDGED`、`RESOLVED`，可用逗號填多個 |
 | `severity` | `CRITICAL`、`MAJOR`、`MINOR` |
-| `alarmType` | 上面警報規則表的四種 |
+| `alarmType` | 上面警報規則表的五種 |
 | `from`、`to` | 建立時間的範圍，例如 `2026-05-15T00:00:00Z`；包含 `from`，不包含 `to` |
+| `page`、`size` | 與設備清單相同 |
+
+批次清單可用的參數：
+
+| 參數 | 說明 |
+|---|---|
+| `status` | `WAITING`、`PROCESSING`、`HOLD`、`COMPLETED`、`CLOSED`，可用逗號填多個 |
+| `equipmentId` | 曾經在這台設備加工的批次 |
+| `keyword` | 比對批次編號，不分大小寫 |
+| `from`、`to` | 有填 `equipmentId` 時是在這台設備加工的時間，沒有填時是投片時間 |
 | `page`、`size` | 與設備清單相同 |
 
 `metrics` 與 `readings` 可以用 `from`、`to` 指定範圍，格式與警報相同；沒有填就是最近 24 小時，最多 31 天，`to` 是未來時間時只算到現在。統計方式：
@@ -270,10 +304,10 @@ psql -U postgres -d fabpulse -c "SELECT received_at, reason, detail FROM rejecte
 - `sequence` 只要求不是負數，允許不連續。
 - 序號與時間都沒有比較新，才算舊事件；只有其中一個較小時仍然採用，避免設備重設序號或校正時鐘後，事件都被當成舊的。
 - 從來沒有回報過的設備維持 `UNKNOWN`，不建立失聯警報。
-- `ALARM_RAISED`、`ALARM_CLEARED` 只保存為事件，警報由上面的四種規則建立，避免同一次停機出現兩筆警報。
+- `ALARM_RAISED`、`ALARM_CLEARED` 只保存為事件，警報由上面的規則建立，避免同一次停機出現兩筆警報。
 
 ## 目前的限制
 
-- 還沒有登入功能，確認與解除警報的人員名稱由請求提供，沒有驗證身分。
-- 定期回報、感測數值與被拒收的訊息只保留 14 天（`fabpulse.event.retention`），每小時清理一次；狀態與警報的紀錄不會刪除。
+- 還沒有登入功能，確認警報與判定批次的人員名稱由請求提供，沒有驗證身分。
+- 定期回報、感測數值、批次事件與被拒收的訊息只保留 14 天（`fabpulse.event.retention`），每小時清理一次；狀態、警報與批次的加工紀錄不會刪除。
 - 後端只使用一個副本，因為 MQTT 的 client ID 是固定的。更新版本時新舊兩個會短暫並存、輪流接收，實測 60 秒沒有遺失訊息。

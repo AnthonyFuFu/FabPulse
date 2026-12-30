@@ -141,6 +141,8 @@ class StatisticsApiTest {
 			.andExpect(jsonPath("$.statusCounts.RUN").value(0))
 			.andExpect(jsonPath("$.openAlarmCount").value(1))
 			.andExpect(jsonPath("$.acknowledgedAlarmCount").value(1))
+			.andExpect(jsonPath("$.lotsInProcess").value(0))
+			.andExpect(jsonPath("$.lotsOnHold").value(0))
 			.andExpect(jsonPath("$.recentStatusChanges[*].newStatus", contains("DOWN", "RUN")))
 			.andExpect(jsonPath("$.messageQuality.storedCount").value(2))
 			.andExpect(jsonPath("$.messageQuality.delayedCount").value(1))
@@ -155,7 +157,7 @@ class StatisticsApiTest {
 		alarm("STATUS_FLAPPING", "RESOLVED", 0, 1);
 
 		mvc.perform(get("/api/v1/equipment").param("keyword", "ETCH"))
-			.andExpect(jsonPath("$.items[*].unresolvedAlarmCount", contains(2, 0, 0, 0)));
+			.andExpect(jsonPath("$.items[*].unresolvedAlarmCount", contains(2, 0, 0)));
 		mvc.perform(get(EQUIPMENT_URL)).andExpect(jsonPath("$.unresolvedAlarmCount").value(2));
 		mvc.perform(get("/api/v1/lines")).andExpect(jsonPath("$", contains("LINE-01", "LINE-02", "LINE-03", "LINE-04")));
 	}

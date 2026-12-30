@@ -77,6 +77,16 @@ fabpulse:
     # 在這段時間內，RUN 與 DOWN 互相切換達到次數，建立頻繁切換警報
     flapping-window: 5m
     flapping-changes: 6
+    # 運轉時的數值超出 target 加減 3 個 sigma，建立製程超出管制界限的警報
+    control-limits:
+      temperature: { label: 溫度, target: 65, sigma: 1.2 }
+      pressure: { label: 壓力, target: 12, sigma: 0.4 }
+  lot:
+    check-interval: 15s
+    # 期限到了再等這段時間，避免開始加工的訊息還在路上就誤判
+    grace: 1m
+    # 超過這段時間沒有任何進度就扣留
+    stalled-after: 30m
   stream:
     # 沒有新資料時也定期送出訊號，維持連線
     heartbeat: 15s

@@ -21,7 +21,8 @@ class EventCleaner {
 
 	private static final Logger log = LoggerFactory.getLogger(EventCleaner.class);
 
-	private static final List<EventType> PERIODIC = List.of(EventType.HEARTBEAT, EventType.METRIC_REPORTED);
+	private static final List<EventType> PERIODIC = List.of(EventType.HEARTBEAT, EventType.METRIC_REPORTED,
+			EventType.LOT_STARTED, EventType.LOT_COMPLETED);
 
 	private final EquipmentEventRepository eventRepository;
 

@@ -5,7 +5,8 @@ public enum AlarmType {
 	EQUIPMENT_DOWN(AlarmSeverity.CRITICAL),
 	EQUIPMENT_OFFLINE(AlarmSeverity.MAJOR),
 	EVENT_DELAYED(AlarmSeverity.MINOR),
-	STATUS_FLAPPING(AlarmSeverity.MAJOR);
+	STATUS_FLAPPING(AlarmSeverity.MAJOR),
+	PROCESS_OUT_OF_CONTROL(AlarmSeverity.MAJOR);
 
 	private final AlarmSeverity severity;
 

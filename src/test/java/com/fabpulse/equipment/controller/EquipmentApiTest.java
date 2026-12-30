@@ -47,7 +47,7 @@ class EquipmentApiTest {
 		mvc.perform(get(URL).param("lineId", "LINE-02").param("keyword", "etch").param("status", "UNKNOWN"))
 			.andExpect(jsonPath("$.items[*].equipmentId", contains("ETCH-02")));
 		mvc.perform(get(URL).param("keyword", "蝕刻").param("sort", "equipmentCode,desc"))
-			.andExpect(jsonPath("$.items[*].equipmentId", contains("ETCH-04", "ETCH-03", "ETCH-02", "ETCH-01")));
+			.andExpect(jsonPath("$.items[*].equipmentId", contains("ETCH-03", "ETCH-02", "ETCH-01")));
 		mvc.perform(get(URL).param("status", "DOWN")).andExpect(jsonPath("$.items", hasSize(0)));
 	}
 

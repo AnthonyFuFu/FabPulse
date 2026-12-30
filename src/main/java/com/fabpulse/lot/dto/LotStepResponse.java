@@ -1,0 +1,17 @@
+package com.fabpulse.lot.dto;
+
+import java.time.Instant;
+
+/** 流程的一步與實際紀錄；還沒做的步驟，equipmentId 之後的欄位都是 null。 */
+public record LotStepResponse(
+		int stepNo,
+		String name,
+		String recipe,
+		Integer maxQueueMinutes,
+		String equipmentId,
+		String usedRecipe,
+		Instant startedAt,
+		Instant endedAt,
+		Long waitedSeconds) {
+
+}

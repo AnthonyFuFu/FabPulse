@@ -109,7 +109,7 @@ public class AlarmService {
 			// 停機後又失聯時，無法確認已經恢復
 			case EQUIPMENT_DOWN -> current == EquipmentStatus.DOWN || current == EquipmentStatus.UNKNOWN;
 			case EQUIPMENT_OFFLINE -> current == EquipmentStatus.UNKNOWN;
-			case EVENT_DELAYED, STATUS_FLAPPING -> false;
+			case EVENT_DELAYED, STATUS_FLAPPING, PROCESS_OUT_OF_CONTROL -> false;
 		};
 	}
 

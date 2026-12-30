@@ -10,6 +10,7 @@ import com.fabpulse.event.domain.EventType;
 import com.fabpulse.event.domain.RejectionReason;
 import com.fabpulse.event.dto.EventMessage;
 import com.fabpulse.event.dto.IncomingMessage;
+import com.fabpulse.lot.dto.LotReport;
 
 import jakarta.validation.Validator;
 
@@ -90,6 +91,10 @@ class EventMessageParser {
 		}
 		if (message.eventType() == EventType.STATUS_CHANGED && message.status() == null) {
 			throw invalidField("STATUS_CHANGED 必須包含 status");
+		}
+		boolean aboutLot = message.eventType() == EventType.LOT_STARTED || message.eventType() == EventType.LOT_COMPLETED;
+		if (aboutLot && LotReport.from(message.data()).isEmpty()) {
+			throw invalidField(message.eventType() + " 的 data 必須包含 lotId、stepNo、recipe");
 		}
 	}
 

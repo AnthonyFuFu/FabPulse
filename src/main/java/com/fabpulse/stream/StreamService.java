@@ -5,6 +5,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import com.fabpulse.alarm.domain.AlarmChanged;
 import com.fabpulse.equipment.domain.EquipmentStatusChanged;
+import com.fabpulse.lot.domain.LotChanged;
 import com.fabpulse.stream.StreamConnection.Message;
 
 import io.micrometer.core.instrument.Gauge;
@@ -18,7 +19,7 @@ import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
-/** 把狀態與警報的改變推送給所有開著網頁的人。 */
+/** 把狀態、警報與批次的改變推送給所有開著網頁的人。 */
 @Service
 public class StreamService {
 
@@ -51,6 +52,11 @@ public class StreamService {
 	@TransactionalEventListener
 	void onAlarmChanged(AlarmChanged change) {
 		broadcast(new Message("alarm", change));
+	}
+
+	@TransactionalEventListener
+	void onLotChanged(LotChanged change) {
+		broadcast(new Message("lot", change));
 	}
 
 	/** 推送連線不會自己結束，關閉程式時要主動中斷，否則會等到逾時。 */

@@ -20,7 +20,7 @@ FabPulse 分成四個專案：
 | Milestone 3 | 設備狀態與歷史、四種警報、失聯偵測、警報確認與解除 | 完成 |
 | Milestone 4 | 儀表板、設備列表、設備詳細頁、警報中心（fab-pulse），統計 API | 完成 |
 | Milestone 5 | SSE 即時推送、Prometheus 指標、Grafana 儀表板、JSON 紀錄 | 完成 |
-| Milestone 6 | CI、Kubernetes 部署設定、故障演練 | 進行中：本機演練完成 5 項，尚未部署 |
+| Milestone 6 | CI、Kubernetes 部署設定、故障演練 | 已部署，6 項故障演練完成；SLO 待累積實際資料後訂定 |
 
 ## 使用技術
 
@@ -107,7 +107,7 @@ FabPulse 分成四個專案：
 
 另外有 Spring Boot 內建的 HTTP、JVM 與資料庫連線池指標。標籤不放設備代碼，避免指標數量隨設備增加；個別設備的歷史由資料庫查詢。
 
-服務指標（SLI）與計算方式如下。目標值（SLO）等 Milestone 6 部署後依實測結果訂定。
+服務指標（SLI）與計算方式如下。目標值（SLO）等正式環境累積足夠的資料後，依實測結果訂定。
 
 | SLI | 計算方式 |
 |---|---|
@@ -120,9 +120,11 @@ FabPulse 分成四個專案：
 
 ## 故障演練
 
-在本機環境實測 Broker 中斷、後端重啟、資料庫中斷、大量錯誤訊息與設備停止回報，現象、處理方式與恢復時間見 [docs/incident-drills.md](docs/incident-drills.md)。
+實測 Broker 中斷、後端重啟、資料庫中斷、大量錯誤訊息、部署錯誤版本與設備停止回報，現象、處理方式與恢復時間見 [docs/incident-drills.md](docs/incident-drills.md)。
 
 ## 部署
+
+網址：https://fabpulse.anthonyfu.duckdns.org 。還沒有登入功能，所以對外只能查看，不能處理警報。
 
 GitHub Actions 執行測試、檢查相依套件、建置 Image，並在 `master` 建立版本 tag `1.0.N`。Kubernetes 設定集中在 [ApplicationDelivery](https://github.com/AnthonyFuFu/ApplicationDelivery/tree/master/applications/fabpulse)，由 Argo CD 同步。
 

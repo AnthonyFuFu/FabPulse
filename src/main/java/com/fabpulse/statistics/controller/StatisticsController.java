@@ -2,10 +2,14 @@ package com.fabpulse.statistics.controller;
 
 import com.fabpulse.statistics.dto.DashboardResponse;
 import com.fabpulse.statistics.dto.EquipmentMetricsResponse;
+import com.fabpulse.statistics.dto.LoanUsageResponse;
 import com.fabpulse.statistics.dto.ReadingsResponse;
 import com.fabpulse.statistics.dto.TimeRangeQuery;
+import com.fabpulse.statistics.dto.WipResponse;
 import com.fabpulse.statistics.service.DashboardService;
 import com.fabpulse.statistics.service.EquipmentStatisticsService;
+import com.fabpulse.statistics.service.LoanUsageService;
+import com.fabpulse.statistics.service.WipService;
 
 import jakarta.validation.Valid;
 
@@ -22,15 +26,32 @@ public class StatisticsController {
 
 	private final EquipmentStatisticsService equipmentStatisticsService;
 
+	private final WipService wipService;
+
+	private final LoanUsageService loanUsageService;
+
 	public StatisticsController(DashboardService dashboardService,
-			EquipmentStatisticsService equipmentStatisticsService) {
+			EquipmentStatisticsService equipmentStatisticsService, WipService wipService,
+			LoanUsageService loanUsageService) {
 		this.dashboardService = dashboardService;
 		this.equipmentStatisticsService = equipmentStatisticsService;
+		this.wipService = wipService;
+		this.loanUsageService = loanUsageService;
 	}
 
 	@GetMapping("/dashboard")
 	DashboardResponse dashboard() {
 		return dashboardService.summary();
+	}
+
+	@GetMapping("/wip")
+	WipResponse wip(@Valid TimeRangeQuery query) {
+		return wipService.summary(query);
+	}
+
+	@GetMapping("/loan-usage")
+	LoanUsageResponse loanUsage(@Valid TimeRangeQuery query) {
+		return loanUsageService.summary(query);
 	}
 
 	@GetMapping("/equipment/{equipmentId}/metrics")

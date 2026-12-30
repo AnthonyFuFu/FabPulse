@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.Optional;
 
 import com.fabpulse.equipment.domain.Equipment;
+import com.fabpulse.loan.service.LoanQueryService;
 import com.fabpulse.lot.domain.HoldReason;
 import com.fabpulse.lot.domain.Lot;
 import com.fabpulse.lot.domain.LotChanged;
@@ -41,15 +42,19 @@ public class LotTracker {
 
 	private final ProcessStepRepository processStepRepository;
 
+	private final LoanQueryService loanQueryService;
+
 	private final LotProperties properties;
 
 	private final ApplicationEventPublisher events;
 
 	LotTracker(LotRepository lotRepository, LotStepRepository lotStepRepository,
-			ProcessStepRepository processStepRepository, LotProperties properties, ApplicationEventPublisher events) {
+			ProcessStepRepository processStepRepository, LoanQueryService loanQueryService, LotProperties properties,
+			ApplicationEventPublisher events) {
 		this.lotRepository = lotRepository;
 		this.lotStepRepository = lotStepRepository;
 		this.processStepRepository = processStepRepository;
+		this.loanQueryService = loanQueryService;
 		this.properties = properties;
 		this.events = events;
 	}
@@ -70,7 +75,9 @@ public class LotTracker {
 			return;
 		}
 
-		Optional<String> mismatch = findMismatch(lot, step, equipment, report);
+		Optional<String> mismatch = findMismatch(lot, step, equipment, report)
+			.or(() -> loanQueryService.findBorrower(equipment.getId(), at)
+				.map(borrower -> "%s 借給%s，還沒通過驗證歸還，不能加工生產批次".formatted(equipment.getEquipmentCode(), borrower)));
 		Instant deadline = lot.getQueueDeadline();
 		lot.startStep(report.stepNo(), at);
 		if (mismatch.isPresent()) {

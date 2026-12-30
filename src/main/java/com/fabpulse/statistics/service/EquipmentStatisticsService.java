@@ -11,10 +11,12 @@ import java.util.OptionalDouble;
 
 import com.fabpulse.equipment.domain.EquipmentStatus;
 import com.fabpulse.equipment.service.EquipmentService;
+import com.fabpulse.loan.domain.LoanPurpose;
 import com.fabpulse.statistics.dto.EquipmentMetricsResponse;
 import com.fabpulse.statistics.dto.ReadingsResponse;
 import com.fabpulse.statistics.dto.ReadingsResponse.Reading;
 import com.fabpulse.statistics.dto.TimeRangeQuery;
+import com.fabpulse.statistics.service.StatusTimeline.LoanPeriod;
 import com.fabpulse.statistics.service.StatusTimeline.StatusPeriod;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -51,7 +53,8 @@ public class EquipmentStatisticsService {
 				timeline.secondsIn(EquipmentStatus.RUN), timeline.secondsIn(EquipmentStatus.IDLE),
 				timeline.secondsIn(EquipmentStatus.DOWN), timeline.secondsIn(EquipmentStatus.UNKNOWN),
 				timeline.changeCount(), timeline.downCount(), rounded(timeline.averageRecoverySeconds()),
-				averageAcknowledgeSeconds(equipmentId, range), timeline.segments());
+				averageAcknowledgeSeconds(equipmentId, range), timeline.e10Times(findLoans(equipmentId, range)),
+				timeline.segments());
 	}
 
 	public ReadingsResponse readings(String equipmentCode, TimeRangeQuery query) {
@@ -93,6 +96,20 @@ public class EquipmentStatisticsService {
 			.param("to", utc(range.to()))
 			.query((row, number) -> new StatusPeriod(EquipmentStatus.valueOf(row.getString("new_status")),
 					instant(row, "started_at"), instant(row, "ended_at")))
+			.list();
+	}
+
+	private List<LoanPeriod> findLoans(Long equipmentId, TimeRange range) {
+		return jdbc.sql("""
+				SELECT purpose, started_at, returned_at
+				FROM equipment_loan
+				WHERE equipment_id = :equipmentId AND started_at < :to AND (returned_at IS NULL OR returned_at > :from)
+				""")
+			.param("equipmentId", equipmentId)
+			.param("from", utc(range.from()))
+			.param("to", utc(range.to()))
+			.query((row, number) -> new LoanPeriod(LoanPurpose.valueOf(row.getString("purpose")).isMaintenance(),
+					instant(row, "started_at"), instant(row, "returned_at")))
 			.list();
 	}
 

@@ -52,18 +52,53 @@
 - 批次列表可以依設備與日期查詢；製程超出管制界限的警報直接連到當天經過的批次。
 - 沒有做：依原料（例如光阻批號）追查。目前只記錄設備。
 
+### 6. 在製品（WIP）太多
+
+投片太快時，批次會堆在瓶頸站前面，生產週期變長，產出卻不會增加。Akhavan-Tabatabaei 與 Ruiz Salazar 模擬「瓶頸站的 WIP 超過上限就停止投片」，在其中一組實驗中，生產週期縮短約 39%，產出只減少約 1% [14]。Rose 指出只看全廠的總 WIP 太粗略，要看瓶頸站的負荷 [15]；瓶頸站全部停擺時暫停投片，也能減少堆積 [16]。
+
+- 批次從第一步開始加工算起，到完成或判定為止都是在製品，扣留中的也算。
+- 選擇的時間內，加工時間比例最高的設備種類視為瓶頸站。
+- 瓶頸站等待與加工中的批次超過 3 批，或沒有任何可用設備時，建議暫停投片。
+- 以「平均 WIP ÷ 產出速率」（Little's Law）推算生產週期，和實際的平均週期比較。
+
+上限 3 批是配合展示的數字，論文的上限是用模擬試出來的，不能照搬。系統只給建議，不控制投片。
+
+### 7. 其他部門要借用設備
+
+生產與工程單位會競爭同一批設備，工程批最多可能用掉三成產能 [17]。借出的設備如果沒有管理，可能重複借出、忘記歸還，或還沒驗證就拿來生產。
+
+```text
+申請 → 核准 → 使用中 → 驗證中 → 已歸還
+  └→ 退回／取消        ↺ 沒通過，處理後重新驗證
+```
+
+| 做法 | 依據 |
+|---|---|
+| 用途分成產品開發、製程開發、設備驗證、預防保養 | [17]；預防保養是為了對應 E10 而加上 |
+| 核准後的時段不能重疊 | [20] |
+| 使用完畢要驗證通過才能歸還，沒通過要重新驗證 | [18]、[19] |
+| 核准前顯示同種類還有幾台可用、幾批正在等 | 自行設計 |
+| 生產批次在借出的設備上加工時，立刻扣留 | 自行設計 |
+| 顯示逾期未還，統計各部門的借用時間 | 自行設計 |
+
+### 8. 保養與故障混在一起
+
+同樣是不能生產，計畫內的保養與突發故障的處理方式不同，混在一起就看不出設備真正的問題。SEMI E10 把設備時間分成六種狀態 [11]、[12]，本專案實作其中五種，沒有非排程時間。
+
+借用設備做實驗算工程時間，借用做預防保養算計畫停機；其他的停機算非計畫停機。
+
 ## 還沒有實作
 
 | 狀況 | 文獻 | 沒有做的原因 |
 |---|---|---|
+| 依原料批號（例如光阻）追查受影響的批次 | [6] | 目前只記錄設備，沒有記錄原料 |
+| 不同奈米節點之間共用設備 | [22]（只看過摘要）、[23] | 系統沒有節點的資料 |
+| 事先預測等待時間 | [10] | 目前是超過期限後才扣留 |
 | 依剩餘時限自動派工、控制進入時限區段的批次數 | [1] | 本專案的範圍不包含控制設備與派工 |
 | 曝光重工：約三分之一的曝光步驟有重工，比例 0.5%～2% | [2] | 判定重工後只留下紀錄，沒有重新走流程 |
-| 預防保養與故障分開統計 | [2] | 目前只有一種 `DOWN`，分不出計畫內與計畫外的停機 |
 | 同型設備之間的差異（chamber matching），以及逐批調整配方（run-to-run） | [7] | 需要量測資料，目前只有溫度與壓力 |
 | 爐管一次處理多個批次、急件優先 | [1]、[2] | 模擬器一台設備一次只處理一個批次 |
 | 設備安裝時帶入病毒，經網路擴散到其他機台 | [8]（只看過摘要） | 屬於網路與主機管理；目前正式站只有用網路規則限制資料庫與 MQTT 的連線來源 |
-
-建議下一步做「預防保養與故障分開統計」：不需要新的資料來源，也能讓設備統計更接近實際使用的方式。
 
 ## 如何展示
 
@@ -75,15 +110,8 @@
 | `wrong-recipe` | 指定設備的下一個批次開始時立刻被扣留 |
 | `queue-time-exceeded` | 下一個清洗完的批次在 11 分鐘後被扣留；要展示時請提早觸發 |
 
+借用設備在網頁的「借機」頁操作：送出申請、核准、開始使用。開始使用後，模擬器會改用同種類的其他設備；沒有其他設備時，批次會在站前等待，「WIP」頁可以看到堆積。
+
 ## 資料來源
 
-1. D. Kopp, M. Hassoun, A. Kalir, L. Mönch, [Integrating Critical Queue Time Constraints into SMT2020 Simulation Models](https://informs-sim.org/wsc20papers/194.pdf), Winter Simulation Conference 2020.
-2. M. Hassoun, D. Kopp, L. Mönch, A. Kalir, [A New High-Volume/Low-Mix Simulation Testbed for Semiconductor Manufacturing](https://www.informs-sim.org/wsc19papers/232.pdf), Winter Simulation Conference 2019.
-3. Critical Manufacturing, [Advanced MES Capabilities for Semiconductor](https://www.criticalmanufacturing.com/wp-content/uploads/2024/09/Advanced-MES-Capabilities-for-Semiconductor.pdf)（廠商文件，只看過摘要）。
-4. [US 7286891, System and method for correcting material and data mismatch in an automated manufacturing environment](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/7286891)（只看過摘要）。
-5. NIST/SEMATECH e-Handbook of Statistical Methods, [6.3.2 What are Variables Control Charts?](https://itl.nist.gov/div898/handbook/pmc/section3/pmc32.htm)
-6. 台積電, [TSMC Details Impact of Fab 14B Photoresist Material Incident](https://pr.tsmc.com/english/news/1984), 2019（只看過摘要）。
-7. A. Chouichi, J. Blue, C. Yugma, F. Pasqualini, [The Detection and the Control of Machine/Chamber Mismatching in Semiconductor Manufacturing](https://www.informs-sim.org/wsc18papers/includes/files/319.pdf), Winter Simulation Conference 2018.
-8. 台積電, [TSMC Details Impact of Computer Virus Incident](https://pr.tsmc.com/english/news/1969), 2018（只看過摘要）。
-
-製程流程的順序（淺溝槽隔離、井區、閘極、金屬）是常見的 CMOS 前段順序，簡化成 16 步，沒有對照特定的文獻。
+文中的編號對應 [references.md](references.md)，那裡有每一份文獻的連結、製程、節點、閱讀程度，以及做了哪一部分。

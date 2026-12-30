@@ -105,6 +105,29 @@ class DatabaseScriptTest {
 	}
 
 	@Test
+	void demoLoansAreConsistentAndKeepLotsAway() {
+		assertThat(count("SELECT count(DISTINCT status) FROM equipment_loan")).isEqualTo(6);
+		// 時間與狀態一致，而且不會借給自己的部門
+		assertThat(count("""
+				SELECT count(*) FROM equipment_loan l JOIN equipment e ON e.id = l.equipment_id
+				JOIN equipment_group g ON g.code = split_part(e.equipment_code, '-', 1)
+				WHERE g.department_code = l.department_code OR greatest(l.started_at, l.returned_at, l.created_at) > now()
+				   OR (l.status IN ('IN_USE', 'RETURNED')) <> (l.started_at IS NOT NULL)
+				   OR (l.status = 'RETURNED') <> (l.returned_at IS NOT NULL)
+				""")).isZero();
+		assertThat(count("""
+				SELECT count(*) FROM equipment_loan a JOIN equipment_loan b ON b.equipment_id = a.equipment_id AND b.id > a.id
+				WHERE a.status NOT IN ('REJECTED', 'CANCELLED') AND b.status NOT IN ('REJECTED', 'CANCELLED')
+				  AND a.planned_start < b.planned_end AND b.planned_start < a.planned_end
+				""")).isZero();
+		assertThat(count("SELECT count(*) FROM equipment_loan_log WHERE acted_at > now()")).isZero();
+		assertThat(count("""
+				SELECT count(*) FROM lot_step s JOIN equipment_loan l ON l.equipment_id = s.equipment_id
+				WHERE l.started_at < s.ended_at AND (l.returned_at IS NULL OR l.returned_at > s.started_at)
+				""")).isZero();
+	}
+
+	@Test
 	void runningAgainKeepsExistingData() throws Exception {
 		List<Long> before = rowCounts();
 		assertThat(before).allMatch(rows -> rows > 0);
@@ -116,7 +139,7 @@ class DatabaseScriptTest {
 
 	@Test
 	void demoDataIsNotAddedOnceEquipmentHasReported() throws Exception {
-		jdbc.sql("TRUNCATE alarm, equipment_status_history, equipment_event, lot, lot_step").update();
+		jdbc.sql("TRUNCATE alarm, equipment_status_history, equipment_event, lot, lot_step, equipment_loan, equipment_loan_log").update();
 		jdbc.sql("""
 				INSERT INTO equipment_event (event_id, equipment_id, line_id, event_type, occurred_at, received_at, sequence, payload_json)
 				SELECT 'real-1', id, line_id, 'HEARTBEAT', now(), now(), 1, '{}' FROM equipment WHERE equipment_code = 'ETCH-01'
@@ -124,13 +147,14 @@ class DatabaseScriptTest {
 
 		runScript();
 
-		assertThat(rowCounts()).containsExactly(16L, 1L, 0L, 0L, 0L, 0L);
+		assertThat(rowCounts()).containsExactly(16L, 1L, 0L, 0L, 0L, 0L, 0L, 0L);
 	}
 
 	private List<Long> rowCounts() {
 		return List.of(count("SELECT count(*) FROM equipment"), count("SELECT count(*) FROM equipment_event"),
 				count("SELECT count(*) FROM equipment_status_history"), count("SELECT count(*) FROM alarm"), count("SELECT count(*) FROM lot"),
-				count("SELECT count(*) FROM lot_step"));
+				count("SELECT count(*) FROM lot_step"), count("SELECT count(*) FROM equipment_loan"),
+				count("SELECT count(*) FROM equipment_loan_log"));
 	}
 
 	private long count(String sql) {

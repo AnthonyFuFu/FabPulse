@@ -1,6 +1,6 @@
 -- FabPulse 資料庫（PostgreSQL 16 以上）
 --
--- 整個專案只有這一份 SQL，由上往下依序建立資料表、登記設備與製程流程、寫入示範資料。
+-- 整個專案只有這一份 SQL，由上往下依序建立資料表、登記部門、設備與製程流程、寫入示範資料。
 -- 第一次使用先建立資料庫，再執行這份檔案：
 --     createdb -U postgres fabpulse
 --     psql -U postgres -d fabpulse -v ON_ERROR_STOP=1 -f fabpulse.sql
@@ -172,8 +172,82 @@ CREATE INDEX IF NOT EXISTS idx_lot_step_lot       ON lot_step (lot_id, step_no);
 CREATE INDEX IF NOT EXISTS idx_lot_step_equipment ON lot_step (equipment_id, started_at DESC);
 
 -- ════════════════════════════════════════════════════════════════
--- 四、設備（虛構，代碼要與 FabPulseSimulator 的設定一致）
+-- 四、部門與設備借用資料表
 -- ════════════════════════════════════════════════════════════════
+
+-- 部門表
+CREATE TABLE IF NOT EXISTS department (
+    code VARCHAR(20) PRIMARY KEY,                                              -- 部門代碼
+    name VARCHAR(50) NOT NULL                                                  -- 部門名稱
+);
+
+-- 設備種類表：每一種設備由哪個部門管理
+CREATE TABLE IF NOT EXISTS equipment_group (
+    code            VARCHAR(20) PRIMARY KEY,                                   -- 設備種類，等於設備代碼的開頭 (e.g. ETCH)
+    name            VARCHAR(50) NOT NULL,                                      -- 種類名稱
+    department_code VARCHAR(20) NOT NULL REFERENCES department(code)           -- 管理部門
+);
+
+-- 設備借用表：REQUESTED 申請 → APPROVED 核准 → IN_USE 使用中 → QUALIFYING 驗證中 → RETURNED 已歸還
+CREATE TABLE IF NOT EXISTS equipment_loan (
+    id              BIGSERIAL PRIMARY KEY,                                     -- 自動遞增主鍵
+    equipment_id    BIGINT       NOT NULL REFERENCES equipment(id),            -- 借用的設備
+    department_code VARCHAR(20)  NOT NULL REFERENCES department(code),         -- 借用的部門
+    purpose         VARCHAR(30)  NOT NULL                                      -- 用途：產品開發 / 製程開發 / 設備驗證 / 預防保養
+                    CHECK (purpose IN ('PRODUCT_DEVELOPMENT', 'PROCESS_DEVELOPMENT', 'EQUIPMENT_VERIFICATION',
+                                       'PREVENTIVE_MAINTENANCE')),
+    reason          VARCHAR(500) NOT NULL,                                     -- 要做的事
+    planned_start   TIMESTAMP WITH TIME ZONE NOT NULL,                         -- 預定開始時間
+    planned_end     TIMESTAMP WITH TIME ZONE NOT NULL,                         -- 預定歸還時間
+    status          VARCHAR(20)  NOT NULL                                      -- 目前狀態
+                    CHECK (status IN ('REQUESTED', 'APPROVED', 'REJECTED', 'CANCELLED', 'IN_USE', 'QUALIFYING',
+                                      'RETURNED')),
+    started_at      TIMESTAMP WITH TIME ZONE,                                  -- 實際開始時間
+    returned_at     TIMESTAMP WITH TIME ZONE,                                  -- 驗證通過、歸還給生產的時間
+    created_at      TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP, -- 建立時間
+    CHECK (planned_end > planned_start),
+    CHECK (returned_at >= started_at)
+);
+-- 同一台設備同一時間只能借給一個部門
+CREATE UNIQUE INDEX IF NOT EXISTS uq_loan_active ON equipment_loan (equipment_id) WHERE status IN ('IN_USE', 'QUALIFYING');
+CREATE INDEX IF NOT EXISTS idx_loan_equipment ON equipment_loan (equipment_id, planned_start DESC);
+
+-- 借用紀錄表：每一次申請、核准、開始、結束與驗證是誰做的
+CREATE TABLE IF NOT EXISTS equipment_loan_log (
+    id       BIGSERIAL PRIMARY KEY,                                            -- 自動遞增主鍵
+    loan_id  BIGINT       NOT NULL REFERENCES equipment_loan(id),              -- 借用
+    action   VARCHAR(20)  NOT NULL                                             -- 做了什麼
+             CHECK (action IN ('REQUEST', 'APPROVE', 'REJECT', 'CANCEL', 'START', 'FINISH', 'PASS', 'FAIL')),
+    operator VARCHAR(100) NOT NULL,                                            -- 人員
+    note     VARCHAR(500),                                                     -- 說明
+    acted_at TIMESTAMP WITH TIME ZONE NOT NULL                                 -- 時間
+);
+CREATE INDEX IF NOT EXISTS idx_loan_log ON equipment_loan_log (loan_id, id);
+
+-- ════════════════════════════════════════════════════════════════
+-- 五、部門與設備（虛構，設備代碼要與 FabPulseSimulator 的設定一致）
+-- ════════════════════════════════════════════════════════════════
+
+INSERT INTO department (code, name) VALUES
+    ('PHOTO', '黃光部'),
+    ('ETCH', '蝕刻部'),
+    ('DIFF', '擴散部'),
+    ('THINFILM', '薄膜部'),
+    ('RD', '研發部'),
+    ('PIE', '製程整合部'),
+    ('EE', '設備工程部')
+ON CONFLICT DO NOTHING;
+
+INSERT INTO equipment_group (code, name, department_code) VALUES
+    ('LITHO', '曝光', 'PHOTO'),
+    ('ETCH', '蝕刻', 'ETCH'),
+    ('WET', '濕式清洗', 'DIFF'),
+    ('FURN', '氧化爐管', 'DIFF'),
+    ('IMP', '離子植入', 'DIFF'),
+    ('CVD', '化學氣相沉積', 'THINFILM'),
+    ('PVD', '物理氣相沉積', 'THINFILM'),
+    ('CMP', '化學機械研磨', 'THINFILM')
+ON CONFLICT DO NOTHING;
 
 INSERT INTO equipment (equipment_code, name, line_id, location) VALUES
     ('LITHO-01', '曝光機 1 號', 'LINE-01', 'A 區'),
@@ -195,7 +269,7 @@ INSERT INTO equipment (equipment_code, name, line_id, location) VALUES
 ON CONFLICT DO NOTHING;
 
 -- ════════════════════════════════════════════════════════════════
--- 五、製程流程（要與 FabPulseSimulator 的設定一致）
+-- 六、製程流程（要與 FabPulseSimulator 的設定一致）
 -- ════════════════════════════════════════════════════════════════
 -- 簡化的 CMOS 前段流程；實際的流程有數百步，同一種設備會重複使用很多次。
 -- 哪些步驟有等待時限，依據 docs/fab-scenarios.md 的文獻；分鐘數是配合展示速度的設定，不是真實製程的數值。
@@ -220,7 +294,7 @@ INSERT INTO process_step (step_no, name, equipment_group, recipe, max_queue_minu
 ON CONFLICT DO NOTHING;
 
 -- ════════════════════════════════════════════════════════════════
--- 六、示範資料：最近 30 天的警報、事件、狀態歷史
+-- 七、示範資料：最近 30 天的警報、事件、狀態歷史、借用與批次
 -- ════════════════════════════════════════════════════════════════
 -- 全部是虛構內容，時間以執行當下往回推算，事件編號以 demo- 開頭。
 -- 只在還沒有任何事件時寫入，已經收過設備訊息的資料庫不會受影響。
@@ -375,6 +449,54 @@ FROM (
 WHERE NOT EXISTS (SELECT 1 FROM equipment_event WHERE event_type = 'METRIC_REPORTED')
 ORDER BY m.measured_at;
 
+-- 設備借用：時間的單位是幾小時前，負數是之後；actual 是實際開始與歸還的時間
+-- 要寫在批次之前，批次的加工紀錄才會避開借出的設備
+INSERT INTO equipment_loan (equipment_id, department_code, purpose, reason, planned_start, planned_end, status,
+                            started_at, returned_at, created_at)
+SELECT e.id, d.department, d.purpose, d.reason, t.now - d.planned_start * INTERVAL '1 hour',
+       t.now - d.planned_end * INTERVAL '1 hour', d.status, t.now - d.actual_start * INTERVAL '1 hour',
+       t.now - d.actual_end * INTERVAL '1 hour', t.now - greatest(d.planned_start + 20, 5) * INTERVAL '1 hour'
+FROM (VALUES
+    ('LITHO-02', 'RD', 'PROCESS_DEVELOPMENT', '測試新光阻的曝光條件', 640, 628, 'RETURNED', 640, 627.2),
+    ('CVD-01', 'EE', 'PREVENTIVE_MAINTENANCE', '每月腔體清潔與更換耗材', 566, 560, 'RETURNED', 565.8, 560.5),
+    ('ETCH-02', 'PIE', 'PRODUCT_DEVELOPMENT', '新產品試作批的閘極蝕刻', 498, 490, 'RETURNED', 497.5, 488.6),
+    ('IMP-02', 'EE', 'EQUIPMENT_VERIFICATION', '更換離子源後確認劑量', 431, 427, 'RETURNED', 431, 426.4),
+    ('CMP-02', 'RD', 'PROCESS_DEVELOPMENT', '比較兩種研磨液的移除速率', 352, 342, 'RETURNED', 351.6, 341),
+    ('PVD-01', 'EE', 'PREVENTIVE_MAINTENANCE', '更換靶材', 290, 282, 'RETURNED', 290, 281.7),
+    ('LITHO-03', 'PIE', 'PRODUCT_DEVELOPMENT', '新產品試作批的淺溝槽曝光', 214, 206, 'RETURNED', 213.5, 203.9),
+    ('ETCH-01', 'RD', 'PROCESS_DEVELOPMENT', '淺溝槽蝕刻深度的實驗', 165, 155, 'REJECTED', NULL, NULL),
+    ('ETCH-03', 'RD', 'PROCESS_DEVELOPMENT', '淺溝槽蝕刻深度的實驗', 141, 129, 'RETURNED', 141, 129.8),
+    ('CVD-02', 'EE', 'PREVENTIVE_MAINTENANCE', '每月腔體清潔與更換耗材', 94, 88, 'RETURNED', 94, 87.5),
+    ('LITHO-01', 'PIE', 'PRODUCT_DEVELOPMENT', '試作批改期', 60, 54, 'CANCELLED', NULL, NULL),
+    ('LITHO-02', 'RD', 'PROCESS_DEVELOPMENT', '新光阻第二輪測試', 20, 11, 'RETURNED', 20, 10.2),
+    ('ETCH-03', 'RD', 'PROCESS_DEVELOPMENT', '比較兩種蝕刻氣體比例', 3, -6, 'IN_USE', 3, NULL),
+    ('PVD-02', 'EE', 'PREVENTIVE_MAINTENANCE', '更換靶材', -30, -38, 'APPROVED', NULL, NULL),
+    ('WET-01', 'PIE', 'PRODUCT_DEVELOPMENT', '新產品試作批的爐管前清洗', -20, -24, 'REQUESTED', NULL, NULL)
+) AS d(code, department, purpose, reason, planned_start, planned_end, status, actual_start, actual_end)
+CROSS JOIN (SELECT date_trunc('second', CURRENT_TIMESTAMP) AS now) t
+JOIN equipment e ON e.equipment_code = d.code
+WHERE NOT EXISTS (SELECT 1 FROM equipment_loan)
+  AND NOT EXISTS (SELECT 1 FROM equipment_event WHERE event_id NOT LIKE 'demo-%')
+ORDER BY d.planned_start DESC;
+
+INSERT INTO equipment_loan_log (loan_id, action, operator, note, acted_at)
+SELECT l.id, a.action, a.operator, a.note, a.acted_at
+FROM equipment_loan l
+CROSS JOIN LATERAL (VALUES
+    ('REQUEST', 'engineer-01', NULL, l.created_at, true),
+    ('APPROVE', 'manager-01', '不影響交期', l.created_at + INTERVAL '40 minutes', l.status NOT IN ('REQUESTED', 'REJECTED')),
+    ('REJECT', 'manager-01', '同時段產能不足，請改借 ETCH-03', l.created_at + INTERVAL '40 minutes', l.status = 'REJECTED'),
+    ('CANCEL', 'engineer-01', '試作批延後', l.created_at + INTERVAL '6 hours', l.status = 'CANCELLED'),
+    ('START', 'engineer-01', NULL, l.started_at, l.started_at IS NOT NULL),
+    ('FINISH', 'engineer-01', NULL, l.returned_at - INTERVAL '40 minutes', l.returned_at IS NOT NULL),
+    ('FAIL', 'operator-02', '測試片微粒數偏高，重新清潔', l.returned_at - INTERVAL '20 minutes', l.returned_at IS NOT NULL AND l.id % 4 = 0),
+    ('PASS', 'operator-02', '測試片在規格內', l.returned_at, l.returned_at IS NOT NULL)
+) AS a(action, operator, note, acted_at, happened)
+WHERE a.happened
+  AND NOT EXISTS (SELECT 1 FROM equipment_loan_log)
+  AND NOT EXISTS (SELECT 1 FROM equipment_event WHERE event_id NOT LIKE 'demo-%')
+ORDER BY l.id, a.acted_at;
+
 -- 批次：每 80 分鐘投入一批，大多數順利完成，少數被扣留
 INSERT INTO lot (lot_code, status, current_step_no, hold_reason, hold_message, disposition, disposed_by, disposition_note,
                  started_at, last_progress_at)
@@ -414,6 +536,9 @@ CROSS JOIN LATERAL (
     LEFT JOIN equipment_status_history h ON h.equipment_id = q.id AND h.started_at <= t.started_at
                                             AND (h.ended_at IS NULL OR h.ended_at > t.started_at)
     WHERE q.equipment_code LIKE p.equipment_group || '-%'
+      AND NOT EXISTS (SELECT 1 FROM equipment_loan b
+                      WHERE b.equipment_id = q.id AND b.started_at < t.started_at + INTERVAL '3 minutes'
+                        AND (b.returned_at IS NULL OR b.returned_at > t.started_at))
     ORDER BY h.new_status = 'RUN' DESC NULLS LAST, (q.id + l.id + p.step_no) % 3, q.id
     LIMIT 1
 ) e

@@ -19,6 +19,7 @@ public record EquipmentMetricsResponse(
 		long downCount,
 		Long averageRecoverySeconds,
 		Long averageAcknowledgeSeconds,
+		E10Times e10,
 		List<StatusSegment> segments) {
 
 }

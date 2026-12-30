@@ -20,7 +20,8 @@ FabPulse 分成四個專案：
 | Milestone 3 | 設備狀態與歷史、四種警報、失聯偵測、警報確認與解除 | 完成 |
 | Milestone 4 | 儀表板、設備列表、設備詳細頁、警報中心（fab-pulse），統計 API | 完成 |
 | Milestone 5 | SSE 即時推送、Prometheus 指標、Grafana 儀表板、JSON 紀錄 | 完成 |
-| 批次與製程異常 | 批次追蹤、等待時限、配方檢查、製程管制界限，依據見 [docs/fab-scenarios.md](docs/fab-scenarios.md) | 完成，還沒部署到正式站 |
+| 批次與製程異常 | 批次追蹤、等待時限、配方檢查、製程管制界限，依據見 [docs/fab-scenarios.md](docs/fab-scenarios.md) | 完成 |
+| WIP 與借用設備 | 在製品統計與投片建議、部門借用設備、依 SEMI E10 分類的設備時間，文獻見 [docs/references.md](docs/references.md) | 完成，還沒部署到正式站 |
 | Milestone 6 | CI、Kubernetes 部署設定、故障演練 | 已部署，6 項故障演練完成；SLO 待累積實際資料後訂定 |
 
 ## 使用技術
@@ -90,9 +91,18 @@ FabPulse 分成四個專案：
 - 門檻在 `application.yml` 的 `fabpulse.lot` 與 `fabpulse.alarm.control-limits`；每一步的時限在 `process_step`。
 - 每一項的文獻依據，以及還沒有做的部分，見 [docs/fab-scenarios.md](docs/fab-scenarios.md)。
 
+### 在製品與借用設備
+
+- **WIP**：已經投片、還沒完成的批次，包含扣留中的。瓶頸站（加工時間比例最高的設備種類）的批次超過 `fabpulse.wip.bottleneck-limit`，或沒有可用設備時，建議暫停投片。系統只給建議，不控制投片。
+- **借用流程**：`REQUESTED → APPROVED → IN_USE → QUALIFYING → RETURNED`；申請可以退回（`REJECTED`）或取消（`CANCELLED`）。使用完畢要驗證通過才能歸還。
+- 同一台設備核准的時段不能重疊，一次最多 14 天；自己部門管理的設備不需要申請。
+- 設備停機、失聯或正在加工批次時不能開始使用；預防保養可以在停機時開始。
+- 借出的設備不能加工生產批次，發現時以 `MISPROCESS` 扣留。
+- 部門與各部門管理的設備種類在 `department` 與 `equipment_group`，都是虛構的。
+
 ### 即時推送
 
-瀏覽器連到 `/api/v1/stream` 後，設備狀態、警報或批次改變時會收到通知：
+瀏覽器連到 `/api/v1/stream` 後，設備狀態、警報、批次或借用改變時會收到通知：
 
 | 事件 | 內容 |
 |---|---|
@@ -100,6 +110,7 @@ FabPulse 分成四個專案：
 | `equipment-status` | `equipmentId`、`previousStatus`、`newStatus`、`changedAt` |
 | `alarm` | `alarmId`、`equipmentId`、`alarmType`、`severity`、`status` |
 | `lot` | `lotId`、`status`、`holdReason` |
+| `loan` | `loanId`、`equipmentId`、`status` |
 
 - 資料庫交易成功後才推送，被還原的改變不會送出。
 - 每個連線各自排隊傳送，網路慢的瀏覽器不會拖慢事件處理；累積太多時會中斷，由瀏覽器重新連線。
@@ -144,7 +155,7 @@ FabPulse 分成四個專案：
 
 ## 部署
 
-網址：https://fabpulse.anthonyfu.duckdns.org 。還沒有登入功能，所以對外只能查看，不能處理警報或判定批次。
+網址：https://fabpulse.anthonyfu.duckdns.org 。還沒有登入功能，所以對外只能查看，不能處理警報、判定批次或借用設備。
 
 GitHub Actions 執行測試、檢查相依套件、建置 Image，並在 `master` 建立版本 tag `1.0.N`。Kubernetes 設定集中在 [ApplicationDelivery](https://github.com/AnthonyFuFu/ApplicationDelivery/tree/master/applications/fabpulse)，由 Argo CD 同步。
 
@@ -167,7 +178,7 @@ psql -U postgres -d fabpulse -v ON_ERROR_STOP=1 -f fabpulse.sql
 
 假資料的時間以執行當下往回推算。想要重新產生，先停止後端，執行 `dropdb -U postgres fabpulse`，再照上面的步驟做一次。
 
-修改資料表時，直接改 `fabpulse.sql`，已經在使用的資料庫要另外執行對應的 `ALTER TABLE`。加入批次功能之前建立的資料庫，因為事件與警報的種類有增加，請重新建立。
+修改資料表時，直接改 `fabpulse.sql`，已經在使用的資料庫要另外執行對應的 `ALTER TABLE`。加入批次功能之前建立的資料庫，因為事件與警報的種類有增加，請重新建立。加入借用功能只新增資料表，再執行一次整份檔案即可；已經有事件的資料庫不會加入借用的假資料。
 
 ### 2. 選擇環境
 
@@ -238,7 +249,16 @@ psql -U postgres -d fabpulse -c "SELECT received_at, reason, detail FROM rejecte
 | GET | `/api/v1/lots/{lotId}` | 單一批次 |
 | GET | `/api/v1/lots/{lotId}/steps` | 完整流程，以及每一步實際的設備、配方與等待時間 |
 | POST | `/api/v1/lots/{lotId}/dispose` | 判定扣留的批次，內容為 `{"disposition": "REWORK", "disposedBy": "operator-01", "note": "判定說明"}` |
-| GET | `/api/v1/stream` | 即時推送設備狀態、警報與批次的改變（SSE） |
+| GET | `/api/v1/wip` | 在製品數量、各站負荷、生產週期、趨勢與投片建議 |
+| GET | `/api/v1/departments` | 部門清單 |
+| GET | `/api/v1/loans` | 借用清單 |
+| GET | `/api/v1/loans/{loanId}` | 單一借用 |
+| GET | `/api/v1/loans/{loanId}/logs` | 借用的操作紀錄 |
+| POST | `/api/v1/loans` | 申請借用，範例見下方 |
+| POST | `/api/v1/loans/{loanId}/actions` | 處理借用，內容為 `{"action": "APPROVE", "operator": "operator-01", "note": "說明"}` |
+| GET | `/api/v1/loan-usage` | 各部門借用設備的時間 |
+| GET | `/api/v1/equipment/{equipmentId}/loan-impact` | 借出這台設備對生產的影響 |
+| GET | `/api/v1/stream` | 即時推送設備狀態、警報、批次與借用的改變（SSE） |
 | GET | `/actuator/prometheus` | 監控指標，只供內部的 Prometheus 讀取 |
 | GET | `/actuator/health` | 後端、資料庫與 MQTT 的狀態 |
 | GET | `/actuator/health/liveness` | 程式是否存活 |
@@ -275,9 +295,35 @@ psql -U postgres -d fabpulse -c "SELECT received_at, reason, detail FROM rejecte
 | `from`、`to` | 有填 `equipmentId` 時是在這台設備加工的時間，沒有填時是投片時間 |
 | `page`、`size` | 與設備清單相同 |
 
-`metrics` 與 `readings` 可以用 `from`、`to` 指定範圍，格式與警報相同；沒有填就是最近 24 小時，最多 31 天，`to` 是未來時間時只算到現在。統計方式：
+借用清單可用的參數：
+
+| 參數 | 說明 |
+|---|---|
+| `status` | `REQUESTED`、`APPROVED`、`REJECTED`、`CANCELLED`、`IN_USE`、`QUALIFYING`、`RETURNED`，可用逗號填多個 |
+| `equipmentId` | 設備代碼，完全相符 |
+| `departmentCode` | 借用的部門代碼 |
+| `page`、`size` | 與設備清單相同 |
+
+申請借用的內容，`purpose` 是 `PRODUCT_DEVELOPMENT`、`PROCESS_DEVELOPMENT`、`EQUIPMENT_VERIFICATION` 或 `PREVENTIVE_MAINTENANCE`：
+
+```json
+{
+  "equipmentId": "LITHO-01",
+  "departmentCode": "RD",
+  "purpose": "PROCESS_DEVELOPMENT",
+  "reason": "曝光條件實驗",
+  "plannedStart": "2026-05-15T01:00:00Z",
+  "plannedEnd": "2026-05-15T05:00:00Z",
+  "requestedBy": "operator-01"
+}
+```
+
+`action` 是 `APPROVE`、`REJECT`、`CANCEL`、`START`、`FINISH`、`PASS`、`FAIL`；`REJECT` 與 `FAIL` 必須在 `note` 填寫原因。
+
+`metrics`、`readings`、`wip` 與 `loan-usage` 可以用 `from`、`to` 指定範圍，格式與警報相同；沒有填就是最近 24 小時，最多 31 天，`to` 是未來時間時只算到現在。統計方式：
 
 - 時間依狀態歷史計算，跨越範圍的那一段只算範圍內的部分；四種狀態加起來等於整段時間，沒有紀錄的時間算 `UNKNOWN`。
+- `e10`：依 SEMI E10 分類的時間，見 [docs/references.md](docs/references.md)。
 - `averageRecoverySeconds`：範圍內開始的停機，到下一次 `RUN` 的平均時間；還沒恢復的不列入。
 - `averageAcknowledgeSeconds`：範圍內建立的警報，到有人確認的平均時間；還沒確認的不列入。
 
@@ -308,6 +354,6 @@ psql -U postgres -d fabpulse -c "SELECT received_at, reason, detail FROM rejecte
 
 ## 目前的限制
 
-- 還沒有登入功能，確認警報與判定批次的人員名稱由請求提供，沒有驗證身分。
-- 定期回報、感測數值、批次事件與被拒收的訊息只保留 14 天（`fabpulse.event.retention`），每小時清理一次；狀態、警報與批次的加工紀錄不會刪除。
+- 還沒有登入功能，確認警報、判定批次與借用設備的人員名稱由請求提供，沒有驗證身分。
+- 定期回報、感測數值、批次事件與被拒收的訊息只保留 14 天（`fabpulse.event.retention`），每小時清理一次；狀態、警報、批次的加工紀錄與借用紀錄不會刪除。
 - 後端只使用一個副本，因為 MQTT 的 client ID 是固定的。更新版本時新舊兩個會短暫並存、輪流接收，實測 60 秒沒有遺失訊息。

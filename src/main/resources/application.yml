@@ -89,8 +89,8 @@ fabpulse:
     stalled-after: 30m
     # 人員投的批次最多同時有幾個在生產，避免塞在第一站
     max-released: 5
-    # 標準時間的 1 小時在這裡代表多久；真實的 1 小時縮成 1 分鐘，必須與模擬器的 lots.hour-length 相同
-    hour-length: ${LOT_HOUR_LENGTH:1m}
+    # 標準時間的 1 小時在這裡代表多久；真實的 1 小時縮成 10 秒，必須與模擬器的 lots.hour-length 相同
+    hour-length: ${LOT_HOUR_LENGTH:10s}
     # 超過標準時間再等這段時間，還沒出站就警告；完成的訊息可能還在路上
     overtime-grace: 10s
   wip:

@@ -15,8 +15,8 @@ import org.testcontainers.junit.jupiter.EnabledIfDockerAvailable;
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.RUNTIME)
 @EnabledIfDockerAvailable
-// 失聯檢查由測試自己呼叫，不讓排程在測試中途改變狀態
-@SpringBootTest(properties = "fabpulse.alarm.offline-check-interval=1h")
+// 失聯檢查由測試自己呼叫，不讓排程在測試中途改變狀態；標準時間的 1 小時固定是 1 分鐘，不受展示速度影響
+@SpringBootTest(properties = { "fabpulse.alarm.offline-check-interval=1h", "fabpulse.lot.hour-length=1m" })
 @AutoConfigureMockMvc
 @AutoConfigureMetrics
 @Import(ContainersConfiguration.class)

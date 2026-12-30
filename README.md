@@ -91,7 +91,7 @@ FabPulse 分成四個專案：
 - 狀態是 `WAITING`、`PROCESSING` 交替到 `COMPLETED`；被扣留時是 `HOLD`，由人員判定。報廢或可以使用後變成 `CLOSED`；重工則回到曝光步驟，變回 `WAITING`。
 - 只有剛曝光完、還沒進行下一步，而且之前的步驟沒有用過停用原料的批次可以重工，其他情況回 409。
 - 判定只留下紀錄，不會派工或控制設備。
-- 每一站的標準時間在 `process_step.standard_minutes`，進站時算出應該出站的時間，存在 `lot_step.due_at`。標準時間的 1 小時預設縮成 1 分鐘，由 `LOT_HOUR_LENGTH` 設定，必須與模擬器相同；設成 `1h` 就是真實時間。
+- 每一站的標準時間在 `process_step.standard_minutes`，進站時算出應該出站的時間，存在 `lot_step.due_at`。標準時間的 1 小時預設縮成 10 秒，由 `LOT_HOUR_LENGTH` 設定，必須與模擬器相同；設成 `1h` 就是真實時間。
 - 門檻在 `application.yml` 的 `fabpulse.lot` 與 `fabpulse.alarm.control-limits`；每一步的時限在 `process_step`。
 - 每一項的文獻依據，以及還沒有做的部分，見 [docs/fab-scenarios.md](docs/fab-scenarios.md)。
 
@@ -233,7 +233,7 @@ psql -U postgres -d fabpulse -c "SELECT received_at, reason, detail FROM rejecte
 | `DB_URL`、`DB_USERNAME`、`DB_PASSWORD` | 只有 `prod` 使用，沒有預設值 |
 | `MQTT_HOST`、`MQTT_PORT` | `localhost`、`1883` |
 | `MQTT_USERNAME`、`MQTT_PASSWORD` | 空白，不登入 |
-| `LOT_HOUR_LENGTH` | `1m`，標準時間的 1 小時代表多久 |
+| `LOT_HOUR_LENGTH` | `10s`，標準時間的 1 小時代表多久 |
 | `MQTT_CLIENT_ID` | `fabpulse-backend` |
 
 設定檔裡的密碼只供本機開發，正式環境的密碼不能提交到 Git。

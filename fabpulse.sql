@@ -130,11 +130,19 @@ INSERT INTO equipment (equipment_code, name, line_id, location) VALUES
     ('LITHO-02', '曝光機 2 號', 'LINE-02', 'C 區'),
     ('ETCH-02', '蝕刻機 2 號', 'LINE-02', 'C 區'),
     ('PVD-01', '物理氣相沉積機 1 號', 'LINE-02', 'D 區'),
-    ('IMP-01', '離子植入機 1 號', 'LINE-02', 'D 區')
+    ('IMP-01', '離子植入機 1 號', 'LINE-02', 'D 區'),
+    ('LITHO-03', '曝光機 3 號', 'LINE-03', 'E 區'),
+    ('ETCH-03', '蝕刻機 3 號', 'LINE-03', 'E 區'),
+    ('CVD-02', '化學氣相沉積機 2 號', 'LINE-03', 'F 區'),
+    ('CMP-02', '化學機械研磨機 2 號', 'LINE-03', 'F 區'),
+    ('LITHO-04', '曝光機 4 號', 'LINE-04', 'G 區'),
+    ('ETCH-04', '蝕刻機 4 號', 'LINE-04', 'G 區'),
+    ('PVD-02', '物理氣相沉積機 2 號', 'LINE-04', 'H 區'),
+    ('IMP-02', '離子植入機 2 號', 'LINE-04', 'H 區')
 ON CONFLICT DO NOTHING;
 
 -- ════════════════════════════════════════════════════════════════
--- 四、示範資料：最近 7 天的警報、事件、狀態歷史
+-- 四、示範資料：最近 30 天的警報、事件、狀態歷史
 -- ════════════════════════════════════════════════════════════════
 -- 全部是虛構內容，時間以執行當下往回推算，事件編號以 demo- 開頭。
 -- 只在還沒有任何事件時寫入，已經收過設備訊息的資料庫不會受影響。
@@ -148,15 +156,26 @@ SELECT e.id, d.alarm_type, d.severity, d.status, d.message,
        CURRENT_TIMESTAMP - d.resolved * INTERVAL '1 minute', d.resolved_by, d.note
 FROM (VALUES
     -- 時間的單位是幾分鐘前
+    ('CVD-02', 'EQUIPMENT_OFFLINE', 'MAJOR', 'RESOLVED', '超過 30 秒沒有回報', 40210, 40206, 'operator-03', 40188, 'system', '設備已恢復回報'),
+    ('LITHO-02', 'EVENT_DELAYED', 'MINOR', 'RESOLVED', '事件延遲 72 秒才送達', 37450, 37431, 'operator-01', 37402, 'operator-01', '網路壅塞，已恢復正常'),
+    ('ETCH-03', 'STATUS_FLAPPING', 'MAJOR', 'RESOLVED', '5 分鐘內在 RUN 與 DOWN 之間切換 6 次', 33120, 33114, 'operator-02', 33040, 'operator-02', '已更換鬆動的感測器接頭'),
+    ('IMP-02', 'EQUIPMENT_OFFLINE', 'MAJOR', 'RESOLVED', '超過 30 秒沒有回報', 28960, NULL, NULL, 28955, 'system', '設備已恢復回報'),
+    ('CMP-02', 'EVENT_DELAYED', 'MINOR', 'RESOLVED', '事件延遲 140 秒才送達', 24310, 24290, 'operator-03', 24255, 'operator-03', '已重新啟動設備的通訊模組'),
+    ('ETCH-01', 'EQUIPMENT_OFFLINE', 'MAJOR', 'RESOLVED', '超過 30 秒沒有回報', 20870, 20866, 'operator-01', 20849, 'system', '設備已恢復回報'),
+    ('PVD-02', 'STATUS_FLAPPING', 'MAJOR', 'RESOLVED', '5 分鐘內在 RUN 與 DOWN 之間切換 8 次', 16540, 16533, 'operator-02', 16470, 'operator-02', '已調整傳送機構的定位'),
+    ('LITHO-04', 'EVENT_DELAYED', 'MINOR', 'RESOLVED', '事件延遲 66 秒才送達', 12100, 12075, 'operator-03', 12060, 'operator-03', '網路壅塞，已恢復正常'),
+    ('CVD-01', 'EQUIPMENT_OFFLINE', 'MAJOR', 'RESOLVED', '超過 30 秒沒有回報', 8730, NULL, NULL, 8726, 'system', '設備已恢復回報'),
     ('PVD-01', 'EQUIPMENT_OFFLINE', 'MAJOR', 'RESOLVED', '超過 30 秒沒有回報', 5760, 5758, 'operator-01', 5751, 'system', '設備已恢復回報'),
     ('LITHO-01', 'EQUIPMENT_OFFLINE', 'MAJOR', 'RESOLVED', '超過 30 秒沒有回報', 2880, NULL, NULL, 2877, 'system', '設備已恢復回報'),
     ('CMP-01', 'STATUS_FLAPPING', 'MAJOR', 'ACKNOWLEDGED', '5 分鐘內在 RUN 與 DOWN 之間切換 7 次', 300, 290, 'operator-02', NULL, NULL, NULL),
+    ('PVD-02', 'EVENT_DELAYED', 'MINOR', 'ACKNOWLEDGED', '事件延遲 110 秒才送達', 185, 170, 'operator-03', NULL, NULL, NULL),
+    ('LITHO-03', 'STATUS_FLAPPING', 'MAJOR', 'OPEN', '5 分鐘內在 RUN 與 DOWN 之間切換 6 次', 75, NULL, NULL, NULL, NULL, NULL),
     ('IMP-01', 'EVENT_DELAYED', 'MINOR', 'OPEN', '事件延遲 95 秒才送達', 50, NULL, NULL, NULL, NULL, NULL)
 ) AS d(code, alarm_type, severity, status, message, opened, acknowledged, acknowledged_by, resolved, resolved_by, note)
 JOIN equipment e ON e.equipment_code = d.code
 WHERE NOT EXISTS (SELECT 1 FROM equipment_event);
 
--- 狀態改變的事件：每台設備從現在往回，依序重複同一份班表，只有起點與每段的長度不同
+-- 狀態改變的事件：每台設備從現在往回，依序重複同一份班表，只有起點、每段的長度與停機原因不同
 -- ETCH-02 從停機開始，所以目前正在停機；其他設備正在運轉
 INSERT INTO equipment_event (event_id, equipment_id, line_id, event_type, reported_status, occurred_at, received_at,
                              sequence, payload_json, processing_status)
@@ -171,9 +190,9 @@ FROM (
     SELECT t.*, 'demo-' || t.code || '-status-' || t.n AS event_id,
            (EXTRACT(EPOCH FROM t.started_at) * 1000)::BIGINT AS sequence
     FROM (
-        SELECT d.code, n, p.status, (n / 8 + d.first_step) % 4 + 1 AS fault_no,
+        SELECT d.code, n, p.status, (n / 8 + d.extra_minutes) % 6 + 1 AS fault_no,
                date_trunc('second', CURRENT_TIMESTAMP)
-                   - SUM(p.minutes + d.extra_minutes) OVER (PARTITION BY d.code ORDER BY n) * INTERVAL '1 minute' AS started_at
+                   - SUM(p.minutes + d.extra_minutes + n * 7 % 23) OVER (PARTITION BY d.code ORDER BY n) * INTERVAL '1 minute' AS started_at
         FROM (VALUES
             ('LITHO-01', 1, 3),
             ('ETCH-01', 3, 6),
@@ -182,9 +201,17 @@ FROM (
             ('LITHO-02', 1, 15),
             ('ETCH-02', 4, 7),
             ('PVD-01', 5, 21),
-            ('IMP-01', 7, 24)
+            ('IMP-01', 7, 24),
+            ('LITHO-03', 3, 11),
+            ('ETCH-03', 7, 5),
+            ('CVD-02', 1, 18),
+            ('CMP-02', 5, 2),
+            ('LITHO-04', 7, 14),
+            ('ETCH-04', 3, 20),
+            ('PVD-02', 1, 8),
+            ('IMP-02', 5, 13)
         ) AS d(code, first_step, extra_minutes)
-        CROSS JOIN generate_series(1, 60) AS n
+        CROSS JOIN generate_series(1, 240) AS n
         JOIN (VALUES
             (1, 'RUN', 310),
             (2, 'IDLE', 25),
@@ -201,10 +228,12 @@ JOIN (VALUES
     (1, 'VACUUM_LOW', '真空壓力低於門檻'),
     (2, 'TEMP_HIGH', '腔體溫度過高'),
     (3, 'GAS_FLOW_LOW', '氣體流量不足'),
-    (4, 'MOTOR_FAULT', '傳送馬達異常')
+    (4, 'MOTOR_FAULT', '傳送馬達異常'),
+    (5, 'RF_POWER_LOW', '射頻功率不足'),
+    (6, 'COOLING_FAULT', '冷卻水流量異常')
 ) AS f(no, code, message) ON f.no = s.fault_no
 JOIN equipment e ON e.equipment_code = s.code
-WHERE s.started_at > CURRENT_TIMESTAMP - INTERVAL '8 days'
+WHERE s.started_at > CURRENT_TIMESTAMP - INTERVAL '30 days'
   AND NOT EXISTS (SELECT 1 FROM equipment_event)
 ORDER BY s.started_at;
 
@@ -225,15 +254,23 @@ SELECT h.equipment_id, 'EQUIPMENT_DOWN', 'CRITICAL', CASE WHEN h.ended_at IS NUL
        h.started_at, h.started_at + (2 + h.id % 5) * INTERVAL '1 minute', 'operator-0' || h.id % 3 + 1,
        h.ended_at + INTERVAL '4 minutes',
        CASE WHEN h.ended_at IS NOT NULL THEN 'operator-0' || h.id % 3 + 1 END,
-       CASE WHEN h.ended_at IS NOT NULL THEN '已排除並確認設備恢復運轉' END
+       CASE WHEN h.ended_at IS NOT NULL THEN r.note END
 FROM equipment_status_history h
 JOIN equipment_event v ON v.id = h.event_id
+JOIN (VALUES
+    ('VACUUM_LOW', '已更換真空閥件，壓力恢復正常'),
+    ('TEMP_HIGH', '已清潔散熱模組，溫度恢復正常'),
+    ('GAS_FLOW_LOW', '已更換氣體濾芯，流量恢復正常'),
+    ('MOTOR_FAULT', '已重新校正傳送馬達'),
+    ('RF_POWER_LOW', '已調整射頻匹配器，功率恢復正常'),
+    ('COOLING_FAULT', '已清洗冷卻水管路，流量恢復正常')
+) AS r(code, note) ON r.code = v.payload_json -> 'data' ->> 'alarmCode'
 WHERE h.new_status = 'DOWN'
   AND v.event_id LIKE 'demo-%'
   AND NOT EXISTS (SELECT 1 FROM alarm WHERE alarm_type = 'EQUIPMENT_DOWN')
 ORDER BY h.started_at;
 
--- 感測數值：最近 24 小時，每 15 分鐘一筆，狀態取自當時的狀態歷史
+-- 感測數值：最近 7 天，每 15 分鐘一筆，狀態取自當時的狀態歷史
 INSERT INTO equipment_event (event_id, equipment_id, line_id, event_type, reported_status, occurred_at, received_at,
                              sequence, payload_json, processing_status)
 SELECT m.event_id, m.equipment_id, m.line_id, 'METRIC_REPORTED', m.status, m.measured_at,
@@ -249,7 +286,7 @@ FROM (
     SELECT 'demo-' || e.equipment_code || '-metric-' || n AS event_id, e.id AS equipment_id, e.equipment_code AS code, e.line_id,
            h.new_status AS status, t.measured_at, (EXTRACT(EPOCH FROM t.measured_at) * 1000)::BIGINT AS sequence,
            n / 6.0 + e.id AS wave
-    FROM generate_series(1, 95) AS n
+    FROM generate_series(1, 671) AS n
     CROSS JOIN LATERAL (SELECT date_trunc('second', CURRENT_TIMESTAMP) - n * INTERVAL '15 minutes' AS measured_at) t
     JOIN equipment_status_history h ON h.started_at <= t.measured_at AND (h.ended_at IS NULL OR h.ended_at > t.measured_at)
     JOIN equipment_event v ON v.id = h.event_id AND v.event_id LIKE 'demo-%'

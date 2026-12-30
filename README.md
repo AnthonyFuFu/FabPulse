@@ -134,7 +134,7 @@ GitHub Actions 執行測試、檢查相依套件、建置 Image，並在 `master
 
 ### 1. 建立資料庫
 
-先建立資料庫，再執行 [`fabpulse.sql`](fabpulse.sql)，依序建立資料表、8 台虛構設備，以及最近 7 天的假資料：
+先建立資料庫，再執行 [`fabpulse.sql`](fabpulse.sql)，依序建立資料表、16 台虛構設備，以及最近 30 天的假資料（感測數值是最近 7 天）：
 
 ```bash
 createdb -U postgres fabpulse

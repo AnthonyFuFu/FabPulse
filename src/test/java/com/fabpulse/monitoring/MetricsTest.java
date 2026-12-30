@@ -61,7 +61,7 @@ class MetricsTest {
 		assertThat(value(after, "fabpulse_event_processing_duration_seconds_count", "")
 				- value(before, "fabpulse_event_processing_duration_seconds_count", "")).isEqualTo(3);
 		assertThat(value(after, "fabpulse_equipment_current_state", "status=\"DOWN\"")).isEqualTo(1);
-		assertThat(value(after, "fabpulse_equipment_current_state", "status=\"UNKNOWN\"")).isEqualTo(7);
+		assertThat(value(after, "fabpulse_equipment_current_state", "status=\"UNKNOWN\"")).isEqualTo(15);
 		assertThat(value(after, "fabpulse_open_alarms", "status=\"OPEN\",type=\"EQUIPMENT_DOWN\"")).isEqualTo(1);
 	}
 

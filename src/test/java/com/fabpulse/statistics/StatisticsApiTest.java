@@ -135,9 +135,9 @@ class StatisticsApiTest {
 
 		mvc.perform(get("/api/v1/dashboard"))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.equipmentTotal").value(8))
+			.andExpect(jsonPath("$.equipmentTotal").value(16))
 			.andExpect(jsonPath("$.statusCounts.DOWN").value(1))
-			.andExpect(jsonPath("$.statusCounts.UNKNOWN").value(7))
+			.andExpect(jsonPath("$.statusCounts.UNKNOWN").value(15))
 			.andExpect(jsonPath("$.statusCounts.RUN").value(0))
 			.andExpect(jsonPath("$.openAlarmCount").value(1))
 			.andExpect(jsonPath("$.acknowledgedAlarmCount").value(1))
@@ -155,9 +155,9 @@ class StatisticsApiTest {
 		alarm("STATUS_FLAPPING", "RESOLVED", 0, 1);
 
 		mvc.perform(get("/api/v1/equipment").param("keyword", "ETCH"))
-			.andExpect(jsonPath("$.items[*].unresolvedAlarmCount", contains(2, 0)));
+			.andExpect(jsonPath("$.items[*].unresolvedAlarmCount", contains(2, 0, 0, 0)));
 		mvc.perform(get(EQUIPMENT_URL)).andExpect(jsonPath("$.unresolvedAlarmCount").value(2));
-		mvc.perform(get("/api/v1/lines")).andExpect(jsonPath("$", contains("LINE-01", "LINE-02")));
+		mvc.perform(get("/api/v1/lines")).andExpect(jsonPath("$", contains("LINE-01", "LINE-02", "LINE-03", "LINE-04")));
 	}
 
 	@Test

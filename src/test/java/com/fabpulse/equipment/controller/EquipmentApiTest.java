@@ -37,9 +37,9 @@ class EquipmentApiTest {
 	void listsSeededEquipmentInPages() throws Exception {
 		mvc.perform(get(URL).param("size", "3").param("page", "1"))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.items[*].equipmentId", contains("ETCH-02", "IMP-01", "LITHO-01")))
-			.andExpect(jsonPath("$.totalItems").value(8))
-			.andExpect(jsonPath("$.totalPages").value(3));
+			.andExpect(jsonPath("$.items[*].equipmentId", contains("CVD-02", "ETCH-01", "ETCH-02")))
+			.andExpect(jsonPath("$.totalItems").value(16))
+			.andExpect(jsonPath("$.totalPages").value(6));
 	}
 
 	@Test
@@ -47,7 +47,7 @@ class EquipmentApiTest {
 		mvc.perform(get(URL).param("lineId", "LINE-02").param("keyword", "etch").param("status", "UNKNOWN"))
 			.andExpect(jsonPath("$.items[*].equipmentId", contains("ETCH-02")));
 		mvc.perform(get(URL).param("keyword", "蝕刻").param("sort", "equipmentCode,desc"))
-			.andExpect(jsonPath("$.items[*].equipmentId", contains("ETCH-02", "ETCH-01")));
+			.andExpect(jsonPath("$.items[*].equipmentId", contains("ETCH-04", "ETCH-03", "ETCH-02", "ETCH-01")));
 		mvc.perform(get(URL).param("status", "DOWN")).andExpect(jsonPath("$.items", hasSize(0)));
 	}
 

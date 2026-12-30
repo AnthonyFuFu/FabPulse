@@ -38,7 +38,7 @@ class DatabaseScriptTest {
 
 	@Test
 	void historyIsContinuousAndMatchesCurrentStatus() {
-		assertThat(count("SELECT count(*) FROM equipment_status_history WHERE ended_at IS NULL")).isEqualTo(8);
+		assertThat(count("SELECT count(*) FROM equipment_status_history WHERE ended_at IS NULL")).isEqualTo(16);
 		assertThat(count("""
 				SELECT count(*) FROM (
 				    SELECT previous_status, new_status, started_at,
@@ -67,6 +67,19 @@ class DatabaseScriptTest {
 	}
 
 	@Test
+	void coversAMonthOfHistoryAndAWeekOfReadings() {
+		assertThat(count("""
+				SELECT count(*) FROM (SELECT min(started_at) AS first FROM equipment_status_history GROUP BY equipment_id) h
+				WHERE first < now() - INTERVAL '29 days'
+				""")).isEqualTo(16);
+		assertThat(count("""
+				SELECT count(*) FROM (SELECT count(*) AS readings FROM equipment_event
+				                      WHERE event_type = 'METRIC_REPORTED' GROUP BY equipment_id) m
+				WHERE readings = 671
+				""")).isEqualTo(16);
+	}
+
+	@Test
 	void runningAgainKeepsExistingData() throws Exception {
 		List<Long> before = rowCounts();
 		assertThat(before).allMatch(rows -> rows > 0);
@@ -86,7 +99,7 @@ class DatabaseScriptTest {
 
 		runScript();
 
-		assertThat(rowCounts()).containsExactly(8L, 1L, 0L, 0L);
+		assertThat(rowCounts()).containsExactly(16L, 1L, 0L, 0L);
 	}
 
 	private List<Long> rowCounts() {

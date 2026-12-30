@@ -62,6 +62,15 @@ fabpulse:
   event:
     # 設備時間最多可以比伺服器快多少，超過就拒收
     max-clock-skew: 5m
+  alarm:
+    # 超過這段時間沒有回報就判定失聯
+    offline-after: 30s
+    offline-check-interval: 5s
+    # 事件發生後超過這段時間才送達，建立延遲警報
+    delayed-after: 1m
+    # 在這段時間內，RUN 與 DOWN 互相切換達到次數，建立頻繁切換警報
+    flapping-window: 5m
+    flapping-changes: 6
 
 # ------------------------------
 # Custom Environment

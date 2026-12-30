@@ -17,7 +17,7 @@ FabPulse 分成四個專案：
 |---|---|---|
 | Milestone 1 | 專案骨架：前端、後端、資料庫、健康檢查、本機環境 | 完成 |
 | Milestone 2 | 設備資料與 API、模擬器、MQTT 接收、事件儲存 | 完成 |
-| Milestone 3 | 設備狀態、警報流程、失聯偵測 | 未開始 |
+| Milestone 3 | 設備狀態與歷史、四種警報、失聯偵測、警報確認與解除 | 完成 |
 | Milestone 4 | 儀表板、設備列表、設備詳細頁、警報中心（fab-pulse） | 未開始 |
 | Milestone 5 | SSE 即時更新、Prometheus、Grafana | 未開始 |
 | Milestone 6 | Kubernetes 部署與故障演練 | 未開始 |
@@ -49,10 +49,28 @@ FabPulse 分成四個專案：
 2. 檢查設備是否登記在這條產線。
 3. 用 `eventId` 去重，資料庫的唯一鍵是最後一道防線。
 4. 存進 `equipment_event`，同時保留事件發生時間與實際收到時間。
+5. 比目前狀態新的事件才會更新設備狀態與狀態歷史；較舊的事件只留下紀錄，標示為 `STALE`。
+6. 依規則建立或自動解除警報。
+
+第 3 到 6 步在同一個交易完成，並鎖住這台設備，不會只做到一半。
 
 無法處理的訊息存進 `rejected_message` 並註明原因，不影響後面的訊息。
 
 後端存檔成功後才向 Broker 確認（QoS 1）。資料庫中斷或後端重啟時，訊息留在 Broker，恢復後再處理；因此可能收到重送的訊息，由去重處理。Broker 最多為後端保留 1 小時、10,000 筆。
+
+### 警報規則
+
+| 警報 | 嚴重程度 | 建立條件 | 解除方式 |
+|---|---|---|---|
+| `EQUIPMENT_DOWN` 停機 | CRITICAL | 設備進入 DOWN | 設備恢復後由人員解除 |
+| `EQUIPMENT_OFFLINE` 失聯 | MAJOR | 超過 30 秒沒有回報，狀態改為 `UNKNOWN` | 恢復回報後自動解除 |
+| `EVENT_DELAYED` 延遲 | MINOR | 事件發生後超過 1 分鐘才送達 | 由人員解除 |
+| `STATUS_FLAPPING` 頻繁切換 | MAJOR | 5 分鐘內在 RUN 與 DOWN 之間切換 6 次 | 由人員解除 |
+
+- 處理順序是 `OPEN → ACKNOWLEDGED → RESOLVED`，要先確認才能解除；設備還沒恢復時不能解除停機警報。
+- 同一台設備的同一種警報解除之前，不會重複建立，由資料庫的唯一索引保證。
+- 後端、Broker 或資料庫中斷時不檢查失聯；恢復接收後再等 30 秒才開始判斷，避免誤報。
+- 門檻在 `application.yml` 的 `fabpulse.alarm`。
 
 ## 啟動
 
@@ -133,6 +151,11 @@ psql -U postgres -d fabpulse -c "SELECT received_at, reason, detail FROM rejecte
 | GET | `/api/v1/equipment` | 設備清單 |
 | GET | `/api/v1/equipment/{equipmentId}` | 單一設備 |
 | GET | `/api/v1/equipment/{equipmentId}/events` | 設備事件，最新發生的在前；可用 `page`、`size` |
+| GET | `/api/v1/equipment/{equipmentId}/status-history` | 狀態歷史，最新的在前；`endedAt` 是 null 代表目前的狀態 |
+| GET | `/api/v1/alarms` | 警報清單，最新的在前 |
+| GET | `/api/v1/alarms/{alarmId}` | 單一警報 |
+| POST | `/api/v1/alarms/{alarmId}/acknowledge` | 確認處理，內容為 `{"acknowledgedBy": "operator-01"}` |
+| POST | `/api/v1/alarms/{alarmId}/resolve` | 解除，內容為 `{"resolvedBy": "operator-01", "resolutionNote": "處理說明"}` |
 | GET | `/actuator/health` | 後端、資料庫與 MQTT 的狀態 |
 | GET | `/actuator/health/liveness` | 程式是否存活 |
 | GET | `/actuator/health/readiness` | 是否可以接受請求 |
@@ -146,6 +169,19 @@ psql -U postgres -d fabpulse -c "SELECT received_at, reason, detail FROM rejecte
 | `keyword` | 比對設備代碼與名稱，不分大小寫 |
 | `page`、`size` | 從 0 開始；每頁預設 20 筆，最多 100 筆 |
 | `sort` | `欄位,asc` 或 `欄位,desc`，例如 `name,desc` |
+
+警報清單可用的參數：
+
+| 參數 | 說明 |
+|---|---|
+| `equipmentId` | 設備代碼，完全相符 |
+| `status` | `OPEN`、`ACKNOWLEDGED`、`RESOLVED`，可用逗號填多個 |
+| `severity` | `CRITICAL`、`MAJOR`、`MINOR` |
+| `alarmType` | 上面警報規則表的四種 |
+| `from`、`to` | 建立時間的範圍，例如 `2026-05-15T00:00:00Z`；包含 `from`，不包含 `to` |
+| `page`、`size` | 與設備清單相同 |
+
+目前的狀態不允許操作時回傳 409，例如警報已經被其他人確認。
 
 `liveness` 與 `readiness` 給部署環境直接向後端（8080）檢查，不經過前端對外提供。
 
@@ -166,9 +202,12 @@ psql -U postgres -d fabpulse -c "SELECT received_at, reason, detail FROM rejecte
 - `UNKNOWN` 只能由系統判定，設備回報 `UNKNOWN` 會被拒收。
 - 設備時間最多可以比伺服器快 5 分鐘，超過就拒收；發生時間很早的事件照常保存。
 - `sequence` 只要求不是負數，允許不連續。
+- 序號與時間都沒有比較新，才算舊事件；只有其中一個較小時仍然採用，避免設備重設序號或校正時鐘後，事件都被當成舊的。
+- 從來沒有回報過的設備維持 `UNKNOWN`，不建立失聯警報。
+- `ALARM_RAISED`、`ALARM_CLEARED` 只保存為事件，警報由上面的四種規則建立，避免同一次停機出現兩筆警報。
 
 ## 目前的限制
 
-- 設備的 `currentStatus` 都是 `UNKNOWN`，要到 Milestone 3 才會依事件更新。
+- 還沒有登入功能，確認與解除警報的人員名稱由請求提供，沒有驗證身分。
 - 事件與被拒收的訊息會一直累積，還沒有自動清理。
 - 同一時間只能執行一個後端，因為 MQTT 的 client ID 是固定的。

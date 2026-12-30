@@ -60,11 +60,16 @@ public class EquipmentEvent {
 	@Column(nullable = false)
 	private String payloadJson;
 
+	@Enumerated(EnumType.STRING)
+	@Column(nullable = false, length = 20)
+	private ProcessingStatus processingStatus;
+
 	protected EquipmentEvent() {
 	}
 
 	public EquipmentEvent(Equipment equipment, String eventId, EventType eventType, EquipmentStatus reportedStatus,
-			Instant occurredAt, Instant receivedAt, long sequence, String payloadJson) {
+			Instant occurredAt, Instant receivedAt, long sequence, String payloadJson,
+			ProcessingStatus processingStatus) {
 		this.equipment = equipment;
 		this.lineId = equipment.getLineId();
 		this.eventId = eventId;
@@ -74,6 +79,11 @@ public class EquipmentEvent {
 		this.receivedAt = receivedAt;
 		this.sequence = sequence;
 		this.payloadJson = payloadJson;
+		this.processingStatus = processingStatus;
+	}
+
+	public Long getId() {
+		return id;
 	}
 
 	public String getEventId() {
@@ -98,6 +108,10 @@ public class EquipmentEvent {
 
 	public long getSequence() {
 		return sequence;
+	}
+
+	public ProcessingStatus getProcessingStatus() {
+		return processingStatus;
 	}
 
 	public String getPayloadJson() {

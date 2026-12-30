@@ -23,6 +23,7 @@ import com.fabpulse.event.repository.EquipmentEventRepository;
 import com.fabpulse.event.repository.RejectedMessageRepository;
 import com.fabpulse.event.service.EventIngestionService;
 import com.fabpulse.support.IntegrationTest;
+import com.fabpulse.support.TestDatabase;
 import com.hivemq.client.mqtt.datatypes.MqttQos;
 import com.hivemq.client.mqtt.mqtt5.Mqtt5BlockingClient;
 import com.hivemq.client.mqtt.mqtt5.Mqtt5Client;
@@ -32,6 +33,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.containers.GenericContainer;
@@ -61,12 +63,14 @@ class MqttIngestionTest {
 	@Autowired
 	private MockMvc mvc;
 
+	@Autowired
+	private JdbcClient jdbc;
+
 	private Mqtt5BlockingClient device;
 
 	@BeforeEach
 	void connect() {
-		eventRepository.deleteAll();
-		rejectedMessageRepository.deleteAll();
+		TestDatabase.reset(jdbc);
 		await().atMost(TIMEOUT).until(subscriber::isConnected);
 		device = connectDevice();
 	}

@@ -14,7 +14,9 @@ import org.testcontainers.junit.jupiter.EnabledIfDockerAvailable;
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.RUNTIME)
 @EnabledIfDockerAvailable
-@SpringBootTest(properties = "spring.flyway.locations=classpath:db/migration")
+@SpringBootTest(properties = { "spring.flyway.locations=classpath:db/migration",
+		// 失聯檢查由測試自己呼叫，不讓排程在測試中途改變狀態
+		"fabpulse.alarm.offline-check-interval=1h" })
 @AutoConfigureMockMvc
 @Import(ContainersConfiguration.class)
 public @interface IntegrationTest {

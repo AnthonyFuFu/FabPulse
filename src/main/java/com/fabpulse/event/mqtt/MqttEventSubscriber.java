@@ -2,12 +2,15 @@ package com.fabpulse.event.mqtt;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.time.Instant;
+import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import com.fabpulse.event.dto.IncomingMessage;
 import com.fabpulse.event.service.EventIngestionService;
+import com.fabpulse.event.service.MessageReceiver;
 import com.hivemq.client.mqtt.MqttGlobalPublishFilter;
 import com.hivemq.client.mqtt.datatypes.MqttQos;
 import com.hivemq.client.mqtt.mqtt5.Mqtt5AsyncClient;
@@ -29,7 +32,7 @@ import org.springframework.transaction.TransactionException;
  * 只用一個執行緒依序處理，保留訊息抵達的順序。
  */
 @Component
-class MqttEventSubscriber implements SmartLifecycle {
+class MqttEventSubscriber implements SmartLifecycle, MessageReceiver {
 
 	private static final Logger log = LoggerFactory.getLogger(MqttEventSubscriber.class);
 
@@ -44,6 +47,8 @@ class MqttEventSubscriber implements SmartLifecycle {
 	private ExecutorService worker;
 
 	private volatile boolean running;
+
+	private volatile Instant receivingSince;
 
 	MqttEventSubscriber(MqttProperties properties, EventIngestionService ingestionService, Clock clock) {
 		this.properties = properties;
@@ -92,6 +97,11 @@ class MqttEventSubscriber implements SmartLifecycle {
 		return running;
 	}
 
+	@Override
+	public Optional<Instant> receivingSince() {
+		return Optional.ofNullable(receivingSince);
+	}
+
 	boolean isConnected() {
 		return client != null && client.getState().isConnected();
 	}
@@ -107,6 +117,7 @@ class MqttEventSubscriber implements SmartLifecycle {
 			.applyAutomaticReconnect()
 			.addConnectedListener(context -> subscribe())
 			.addDisconnectedListener(context -> {
+				receivingSince = null;
 				if (running) {
 					log.warn("MQTT disconnected, reconnecting: {}", context.getCause().toString());
 				}
@@ -127,6 +138,7 @@ class MqttEventSubscriber implements SmartLifecycle {
 			.send()
 			.whenComplete((ack, failure) -> {
 				if (failure == null) {
+					receivingSince = clock.instant();
 					log.info("MQTT connected to {}:{}, subscribed {}", properties.host(), properties.port(),
 							EquipmentTopic.FILTER);
 				}
@@ -151,9 +163,13 @@ class MqttEventSubscriber implements SmartLifecycle {
 		while (running) {
 			try {
 				ingestionService.ingest(incoming);
+				if (receivingSince == null && isConnected()) {
+					receivingSince = clock.instant();
+				}
 				return true;
 			}
 			catch (DataAccessException | TransactionException exception) {
+				receivingSince = null;
 				log.warn("Database unavailable, retrying message from {}: {}", incoming.source(),
 						exception.getMostSpecificCause().toString());
 				if (!waitBeforeRetry()) {

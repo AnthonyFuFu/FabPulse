@@ -21,7 +21,7 @@ FabPulse 分成四個專案：
 | Milestone 4 | 儀表板、設備列表、設備詳細頁、警報中心（fab-pulse），統計 API | 完成 |
 | Milestone 5 | SSE 即時推送、Prometheus 指標、Grafana 儀表板、JSON 紀錄 | 完成 |
 | 批次與製程異常 | 批次追蹤、等待時限、配方檢查、製程管制界限，依據見 [docs/fab-scenarios.md](docs/fab-scenarios.md) | 完成 |
-| WIP 與借用設備 | 在製品統計與投片建議、部門借用設備、依 SEMI E10 分類的設備時間，文獻見 [docs/references.md](docs/references.md) | 完成，還沒部署到正式站 |
+| WIP 與借用設備 | 在製品統計與投片建議、部門借用設備、依 SEMI E10 分類的設備時間，文獻見 [docs/references.md](docs/references.md) | 完成 |
 | Milestone 6 | CI、Kubernetes 部署設定、故障演練 | 已部署，6 項故障演練完成；SLO 待累積實際資料後訂定 |
 
 ## 使用技術

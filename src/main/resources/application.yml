@@ -1,17 +1,25 @@
 spring:
   application:
     name: FabPulse
+  profiles:
+    # 換電腦時改成下方對應的名稱；也可以用環境變數 SPRING_PROFILES_ACTIVE 指定
+    active: local
+
+  # PostgreSQL；各環境的密碼寫在下方各自的區塊
   datasource:
-    # 預設值只供本機開發（對應 ApplicationDelivery 的 applications/fabpulse/local）；其他環境一律用環境變數覆蓋
-    url: ${DB_URL:jdbc:postgresql://localhost:5433/fabpulse}
-    username: ${DB_USERNAME:fabpulse}
-    password: ${DB_PASSWORD:fabpulse}
+    url: jdbc:postgresql://localhost:5432/fabpulse
+    username: postgres
     hikari:
       # 資料庫中斷時盡快回報，不讓請求等到預設的 30 秒
       connection-timeout: 5000
       data-source-properties:
         # 單位是秒；網路中斷而沒有回應時，不讓執行緒永遠等待
         socketTimeout: 30
+
+  # 啟動時自動建立資料表；db/demo 是展示用的假資料，只在資料庫還沒有任何事件時寫入
+  flyway:
+    locations: classpath:db/migration,classpath:db/demo
+
   jpa:
     open-in-view: false
     hibernate:
@@ -54,3 +62,103 @@ fabpulse:
   event:
     # 設備時間最多可以比伺服器快多少，超過就拒收
     max-clock-skew: 5m
+
+# ------------------------------
+# Custom Environment
+# ------------------------------
+---
+spring:
+  config:
+    activate:
+      on-profile: local
+
+  datasource:
+    password: 123456
+
+# ------------------------------
+# R5-2600 windows Environment
+# ------------------------------
+---
+spring:
+  config:
+    activate:
+      on-profile: r5-2600-windows
+
+  datasource:
+    password: 123456
+
+# ------------------------------
+# R5-2600 wsl Environment
+# ------------------------------
+---
+spring:
+  config:
+    activate:
+      on-profile: r5-2600-wsl
+
+  datasource:
+    password: 123456
+
+# ------------------------------
+# I5-10400F windows Environment
+# ------------------------------
+---
+spring:
+  config:
+    activate:
+      on-profile: i5-10400f-windows
+
+  datasource:
+    password: 123456
+
+# ------------------------------
+# HX370 windows Environment
+# ------------------------------
+---
+spring:
+  config:
+    activate:
+      on-profile: hx370-windows
+
+  datasource:
+    password: 123456
+
+# ------------------------------
+# Mac Environment
+# ------------------------------
+---
+spring:
+  config:
+    activate:
+      on-profile: mac
+
+  datasource:
+    password: 123456
+
+# ------------------------------
+# Docker：資料庫由 ApplicationDelivery 的 Docker Compose 啟動
+# ------------------------------
+---
+spring:
+  config:
+    activate:
+      on-profile: docker
+
+  datasource:
+    url: jdbc:postgresql://localhost:5433/fabpulse
+    username: fabpulse
+    password: fabpulse
+
+# ------------------------------
+# 正式環境：全部由環境變數提供，缺少時無法啟動
+# ------------------------------
+---
+spring:
+  config:
+    activate:
+      on-profile: prod
+
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}

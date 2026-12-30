@@ -56,47 +56,75 @@ FabPulse 分成四個專案：
 
 ## 啟動
 
-需要 Java 21 與 Docker。把 `ApplicationDelivery` 放在和這個專案同一層的資料夾。
+需要 Java 21、PostgreSQL 16 以上與 MQTT Broker（Mosquitto 2.1）。
 
-1. 啟動資料庫與 MQTT Broker：
+### 1. 建立資料庫
 
-   ```bash
-   docker compose -f ../ApplicationDelivery/applications/fabpulse/local/docker-compose.yml up -d
-   ```
+執行一次 [`fabpulse.sql`](fabpulse.sql)，建立空的資料庫 `fabpulse`：
 
-2. 啟動後端，資料表會自動建立：
+```bash
+psql -U postgres -f fabpulse.sql
+```
 
-   - **STS**：`File → Import → Existing Maven Projects`，選這個資料夾，再對 `FabPulseApplication` 按右鍵選 `Run As → Spring Boot App`。
-   - **指令**：`./mvnw spring-boot:run`，Windows 改用 `mvnw.cmd`。
+資料表與假資料不用手動建立，後端啟動時會自動執行：
 
-3. 需要設備資料時，依 [FabPulseSimulator](https://github.com/AnthonyFuFu/FabPulseSimulator) 的說明啟動模擬器。
+| 路徑 | 內容 |
+|---|---|
+| `src/main/resources/db/migration/` | 資料表與 8 台虛構設備 |
+| `src/main/resources/db/demo/` | 展示用的假資料：最近 7 天的狀態歷史、事件與警報 |
 
-打開 http://localhost:8080/api/v1/equipment/ETCH-01/events 可以看到收到的事件。網頁畫面請看 [fab-pulse](https://github.com/AnthonyFuFu/fab-pulse)。
+假資料只在資料庫還沒有任何事件時寫入，時間以第一次啟動當下往回推算。想要重新產生，照 `fabpulse.sql` 最後的說明刪除資料庫再重建。
 
-沒有 Docker 時，也可以使用自己安裝的 PostgreSQL 與 Mosquitto：建立一個空的資料庫，再用下面的環境變數指定連線。
+已經執行過的 `V` 開頭檔案不能修改，要改資料表就新增下一個版本，否則啟動時會檢查失敗。
 
-後端、模擬器和前端也能用 Docker 一次全部啟動，做法見 [ApplicationDelivery 的說明](https://github.com/AnthonyFuFu/ApplicationDelivery/blob/master/applications/fabpulse/README.md)。
+### 2. 選擇環境
+
+在 `application.yml` 的 `spring.profiles.active` 改成這台電腦的名稱，或設定環境變數 `SPRING_PROFILES_ACTIVE`：
+
+| 環境 | 資料庫 |
+|---|---|
+| `local`（預設）、`r5-2600-windows`、`r5-2600-wsl`、`i5-10400f-windows`、`hx370-windows`、`mac` | 自己安裝的 PostgreSQL，`localhost:5432` |
+| `docker` | 由 Docker Compose 啟動，`localhost:5433`，不需要執行 `fabpulse.sql` |
+| `prod` | 全部由環境變數提供，缺少時無法啟動 |
+
+各台開發機的資料庫密碼寫在各自的區塊，和自己安裝時設定的不同就改那一行。
+
+### 3. 啟動 MQTT Broker
+
+使用自己安裝的 [Mosquitto](https://mosquitto.org/download/)，預設連線到 `localhost:1883`。沒有啟動時後端仍能執行，只是收不到設備訊息，並會持續嘗試重新連線。
+
+有 Docker 時，可以用下面的指令同時啟動 Broker 與 `docker` 環境的資料庫。`ApplicationDelivery` 要放在和這個專案同一層的資料夾：
+
+```bash
+docker compose -f ../ApplicationDelivery/applications/fabpulse/local/docker-compose.yml up -d
+```
+
+### 4. 啟動後端
+
+- **STS**：`File → Import → Existing Maven Projects`，選這個資料夾，再對 `FabPulseApplication` 按右鍵選 `Run As → Spring Boot App`。
+- **指令**：`./mvnw spring-boot:run`，Windows 改用 `mvnw.cmd`。
+
+打開 http://localhost:8080/api/v1/equipment 可以看到設備清單。需要即時的設備訊息時，依 [FabPulseSimulator](https://github.com/AnthonyFuFu/FabPulseSimulator) 的說明啟動模擬器；網頁畫面請看 [fab-pulse](https://github.com/AnthonyFuFu/fab-pulse)。
 
 ## 查詢被拒收的訊息
 
 模擬器可以觸發停機、重複、延遲、無效訊息等情境，做法見 [FabPulseSimulator](https://github.com/AnthonyFuFu/FabPulseSimulator)。無法處理的訊息用下面的指令查詢：
 
 ```bash
-docker compose -f ../ApplicationDelivery/applications/fabpulse/local/docker-compose.yml exec postgres psql -U fabpulse -c "SELECT received_at, reason, detail FROM rejected_message ORDER BY id DESC LIMIT 10"
+psql -U postgres -d fabpulse -c "SELECT received_at, reason, detail FROM rejected_message ORDER BY id DESC LIMIT 10"
 ```
 
-## 設定
+## 環境變數
 
 | 環境變數 | 預設值 |
 |---|---|
-| `DB_URL` | `jdbc:postgresql://localhost:5433/fabpulse` |
-| `DB_USERNAME` | `fabpulse` |
-| `DB_PASSWORD` | `fabpulse` |
+| `SPRING_PROFILES_ACTIVE` | `local` |
+| `DB_URL`、`DB_USERNAME`、`DB_PASSWORD` | 只有 `prod` 使用，沒有預設值 |
 | `MQTT_HOST`、`MQTT_PORT` | `localhost`、`1883` |
 | `MQTT_USERNAME`、`MQTT_PASSWORD` | 空白，不登入 |
 | `MQTT_CLIENT_ID` | `fabpulse-backend` |
 
-預設密碼與不需登入的 MQTT Broker 只供本機開發。其他環境必須用環境變數提供，不能提交到 Git。
+設定檔裡的密碼只供本機開發，正式環境的密碼不能提交到 Git。
 
 ## API
 

@@ -10,11 +10,11 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.testcontainers.junit.jupiter.EnabledIfDockerAvailable;
 
-/** 以真正的 PostgreSQL 與 Mosquitto 啟動整個應用程式；沒有 Docker 的電腦會略過。 */
+/** 以真正的 PostgreSQL 與 Mosquitto 啟動整個應用程式；沒有 Docker 的電腦會略過，且不載入假資料。 */
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.RUNTIME)
 @EnabledIfDockerAvailable
-@SpringBootTest
+@SpringBootTest(properties = "spring.flyway.locations=classpath:db/migration")
 @AutoConfigureMockMvc
 @Import(ContainersConfiguration.class)
 public @interface IntegrationTest {

@@ -22,6 +22,7 @@ FabPulse 分成四個專案：
 | Milestone 5 | SSE 即時推送、Prometheus 指標、Grafana 儀表板、JSON 紀錄 | 完成 |
 | 批次與製程異常 | 批次追蹤、等待時限、配方檢查、製程管制界限，依據見 [docs/fab-scenarios.md](docs/fab-scenarios.md) | 完成 |
 | WIP 與借用設備 | 在製品統計與投片建議、部門借用設備、依 SEMI E10 分類的設備時間，文獻見 [docs/references.md](docs/references.md) | 完成 |
+| 員工登入與站點負責人 | 會改變資料的操作要登入；每一站的負責人、輪班作業員與聯絡方式 | 完成 |
 | Milestone 6 | CI、Kubernetes 部署設定、故障演練 | 已部署，6 項故障演練完成；SLO 待累積實際資料後訂定 |
 
 ## 使用技術
@@ -104,6 +105,22 @@ FabPulse 分成四個專案：
 - 借出的設備不能加工生產批次，發現時以 `MISPROCESS` 扣留。
 - 部門與各部門管理的設備種類在 `department` 與 `equipment_group`，都是虛構的。
 
+### 員工登入
+
+- 查看不需要登入。確認與解除警報、投片、判定批次、停用原料與借用設備必須登入，否則回 401。
+- 處理人員由後端依登入的員工記錄（例如 `E101 陳柏翰`），請求裡填的名稱不會採用。
+- 員工編號不分大小寫。示範員工是 `E101` 到 `E805`，另外有 `admin`，密碼都是 `123456`，只供展示，正式使用前必須更換。資料庫只存 BCrypt 雜湊。
+- 登入狀態存在伺服器的 session，12 小時（一個班）沒有操作就失效；後端重新啟動後要再登入一次。Cookie 是 `HttpOnly`、`SameSite=Strict`，經過 HTTPS 時加上 `Secure`。
+- 目前每位員工能做的操作都相同，沒有依職務區分權限。
+
+### 站點負責人
+
+每一種設備是一個站點，由一位負責人（設備工程師）與四組輪班的作業員負責，資料在 `employee` 與 `station_owner`。要換人時直接修改這兩張表，再執行一次 `fabpulse.sql` 不會覆蓋。
+
+現在值班的人依四班二輪計算：日班 7 點到 19 點是 A、B 組，夜班是 C、D 組，每組做二休二。時間與起算日在 `application.yml` 的 `fabpulse.shift`。
+
+姓名、分機與郵件全部是虛構的。
+
 ### 即時推送
 
 瀏覽器連到 `/api/v1/stream` 後，設備狀態、警報、批次或借用改變時會收到通知：
@@ -163,7 +180,7 @@ FabPulse 分成四個專案：
 
 ## 部署
 
-網址：https://fabpulse.anthonyfu.duckdns.org 。展示用的網站，所有操作都對外開放；還沒有登入功能，所以限制每個 IP 修改資料的頻率。
+網址：https://fabpulse.anthonyfu.duckdns.org 。展示用的網站，任何人都能查看，登入後才能修改資料；另外限制每個 IP 修改資料的頻率。
 
 GitHub Actions 執行測試、檢查相依套件、建置 Image，並在 `master` 建立版本 tag `1.0.N`。Kubernetes 設定集中在 [ApplicationDelivery](https://github.com/AnthonyFuFu/ApplicationDelivery/tree/master/applications/fabpulse)，由 Argo CD 同步。
 
@@ -186,7 +203,7 @@ psql -U postgres -d fabpulse -v ON_ERROR_STOP=1 -f fabpulse.sql
 
 假資料的時間以執行當下往回推算。想要重新產生，先停止後端，執行 `dropdb -U postgres fabpulse`，再照上面的步驟做一次。
 
-修改資料表時，直接改 `fabpulse.sql`，已經在使用的資料庫要另外執行對應的 `ALTER TABLE`。加入批次功能之前建立的資料庫，因為事件與警報的種類有增加，請重新建立。加入借用、原料與重工功能時，再執行一次整份檔案即可（包含投片功能），會補上新的資料表與欄位；已經有事件的資料庫不會加入借用的假資料。
+修改資料表時，直接改 `fabpulse.sql`，已經在使用的資料庫要另外執行對應的 `ALTER TABLE`。加入批次功能之前建立的資料庫，因為事件與警報的種類有增加，請重新建立。加入借用、原料與重工功能時，再執行一次整份檔案即可（包含投片功能），會補上新的資料表與欄位（包含員工與站點負責人）；已經有事件的資料庫不會加入借用的假資料。
 
 ### 2. 選擇環境
 
@@ -249,28 +266,32 @@ psql -U postgres -d fabpulse -c "SELECT received_at, reason, detail FROM rejecte
 | GET | `/api/v1/equipment/{equipmentId}/metrics` | 一段時間內的運行、閒置、停機時間與狀態時間軸 |
 | GET | `/api/v1/equipment/{equipmentId}/readings` | 一段時間內的溫度與壓力，依時段平均，大約 120 點以內 |
 | GET | `/api/v1/lines` | 產線代碼 |
+| GET | `/api/v1/stations` | 現在值班的組別，以及每一站的設備、步驟、負責人與聯絡方式 |
+| GET | `/api/v1/session` | 目前登入的員工；`employee` 是 null 代表沒有登入 |
+| POST | `/api/v1/session/login` | 登入，內容為 `{"employeeId": "E101", "password": "密碼"}` |
+| POST | `/api/v1/session/logout` | 登出 |
 | GET | `/api/v1/dashboard` | 總覽頁的摘要：設備狀態、警報數、最近的狀態變化、最近 1 小時的訊息狀況 |
 | GET | `/api/v1/alarms` | 警報清單，最新的在前 |
 | GET | `/api/v1/alarms/{alarmId}` | 單一警報 |
-| POST | `/api/v1/alarms/{alarmId}/acknowledge` | 確認處理，內容為 `{"acknowledgedBy": "operator-01"}` |
-| POST | `/api/v1/alarms/{alarmId}/resolve` | 解除，內容為 `{"resolvedBy": "operator-01", "resolutionNote": "處理說明"}` |
+| POST | `/api/v1/alarms/{alarmId}/acknowledge` | 確認處理，需要登入 |
+| POST | `/api/v1/alarms/{alarmId}/resolve` | 解除，需要登入，內容為 `{"resolutionNote": "處理說明"}` |
 | GET | `/api/v1/lots` | 批次清單，扣留中與期限最近的在前 |
-| POST | `/api/v1/lots` | 投片，內容為 `{"lotId": "我的晶片-1", "releasedBy": "operator-01"}`；人員投的批次最多同時 5 個（`fabpulse.lot.max-released`） |
+| POST | `/api/v1/lots` | 投片，需要登入，內容為 `{"lotId": "我的晶片-1"}`；人員投的批次最多同時 5 個（`fabpulse.lot.max-released`） |
 | GET | `/api/v1/lots/{lotId}` | 單一批次；加工中時包含設備、應該出站的時間 `stepDueAt` 與真實的標準時間 `stepStandardMinutes` |
 | GET | `/api/v1/lots/{lotId}/steps` | 完整流程，以及每一步的標準時間、實際的設備、配方與等待時間 |
-| POST | `/api/v1/lots/{lotId}/dispose` | 判定扣留的批次，內容為 `{"disposition": "REWORK", "disposedBy": "operator-01", "note": "判定說明"}` |
+| POST | `/api/v1/lots/{lotId}/dispose` | 判定扣留的批次，需要登入，內容為 `{"disposition": "REWORK", "note": "判定說明"}` |
 | GET | `/api/v1/monitoring` | 最近幾小時（`hours`，1 到 24）全部設備的狀態時間軸，以及各時段的產出、扣留與警報 |
 | GET | `/api/v1/wip` | 在製品數量、各站負荷、生產週期、趨勢與投片建議 |
 | GET | `/api/v1/departments` | 部門清單 |
 | GET | `/api/v1/lots/{lotId}/reworks` | 重工紀錄 |
 | GET | `/api/v1/materials` | 原料批號清單，可用 `blocked`（`true` 或 `false`）與 `keyword` 篩選 |
 | GET | `/api/v1/materials/{materialLotId}` | 單一原料批號，以及用過它的批次數 |
-| POST | `/api/v1/materials/{materialLotId}/block` | 停用原料並扣留受影響的批次，內容為 `{"blockedBy": "operator-01", "reason": "停用原因"}` |
+| POST | `/api/v1/materials/{materialLotId}/block` | 停用原料並扣留受影響的批次，需要登入，內容為 `{"reason": "停用原因"}` |
 | GET | `/api/v1/loans` | 借用清單 |
 | GET | `/api/v1/loans/{loanId}` | 單一借用 |
 | GET | `/api/v1/loans/{loanId}/logs` | 借用的操作紀錄 |
-| POST | `/api/v1/loans` | 申請借用，範例見下方 |
-| POST | `/api/v1/loans/{loanId}/actions` | 處理借用，內容為 `{"action": "APPROVE", "operator": "operator-01", "note": "說明"}` |
+| POST | `/api/v1/loans` | 申請借用，需要登入，範例見下方 |
+| POST | `/api/v1/loans/{loanId}/actions` | 處理借用，需要登入，內容為 `{"action": "APPROVE", "note": "說明"}` |
 | GET | `/api/v1/loan-usage` | 各部門借用設備的時間 |
 | GET | `/api/v1/equipment/{equipmentId}/loan-impact` | 借出這台設備對生產的影響 |
 | GET | `/api/v1/stream` | 即時推送設備狀態、警報、批次與借用的改變（SSE） |
@@ -330,8 +351,7 @@ psql -U postgres -d fabpulse -c "SELECT received_at, reason, detail FROM rejecte
   "purpose": "PROCESS_DEVELOPMENT",
   "reason": "曝光條件實驗",
   "plannedStart": "2026-05-15T01:00:00Z",
-  "plannedEnd": "2026-05-15T05:00:00Z",
-  "requestedBy": "operator-01"
+  "plannedEnd": "2026-05-15T05:00:00Z"
 }
 ```
 
@@ -371,6 +391,6 @@ psql -U postgres -d fabpulse -c "SELECT received_at, reason, detail FROM rejecte
 
 ## 目前的限制
 
-- 還沒有登入功能，確認警報、判定批次與借用設備的人員名稱由請求提供，沒有驗證身分。
+- 所有示範帳號的密碼相同，也沒有變更密碼、帳號管理與職務權限；模擬器的情境不需要登入就能觸發。
 - 定期回報、感測數值、批次事件與被拒收的訊息只保留 14 天（`fabpulse.event.retention`），每小時清理一次；狀態、警報、批次的加工紀錄與借用紀錄不會刪除。
 - 後端只使用一個副本，因為 MQTT 的 client ID 是固定的。更新版本時新舊兩個會短暫並存、輪流接收，實測 60 秒沒有遺失訊息。

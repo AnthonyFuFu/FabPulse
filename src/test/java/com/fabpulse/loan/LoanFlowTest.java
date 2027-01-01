@@ -1,5 +1,7 @@
 package com.fabpulse.loan;
 
+import static com.fabpulse.support.TestEmployees.OPERATOR;
+import static com.fabpulse.support.TestEmployees.signedIn;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
@@ -77,7 +79,8 @@ class LoanFlowTest {
 		mvc.perform(get("/api/v1/loans/" + id + "/logs"))
 			.andExpect(jsonPath("$[*].action",
 					contains("REQUEST", "APPROVE", "START", "FINISH", "FAIL", "PASS")))
-			.andExpect(jsonPath("$[4].note").value("微粒數偏高"));
+			.andExpect(jsonPath("$[4].note").value("微粒數偏高"))
+			.andExpect(jsonPath("$[4].operator").value(OPERATOR));
 	}
 
 	@Test
@@ -227,16 +230,16 @@ class LoanFlowTest {
 	}
 
 	private ResultActions request(String equipmentId, String department, int startHour, int endHour) throws Exception {
-		return mvc.perform(post("/api/v1/loans").contentType(MediaType.APPLICATION_JSON).content("""
+		return mvc.perform(post("/api/v1/loans").with(signedIn()).contentType(MediaType.APPLICATION_JSON).content("""
 				{"equipmentId":"%s","departmentCode":"%s","purpose":"PROCESS_DEVELOPMENT","reason":"蝕刻實驗",
-				 "plannedStart":"%s","plannedEnd":"%s","requestedBy":"engineer-01"}
+				 "plannedStart":"%s","plannedEnd":"%s"}
 				""".formatted(equipmentId, department, hoursAgo(-startHour), hoursAgo(-endHour))));
 	}
 
 	private ResultActions act(long id, String action, String note) throws Exception {
 		String noteField = note == null ? "" : ",\"note\":\"" + note + "\"";
-		return mvc.perform(post("/api/v1/loans/" + id + "/actions").contentType(MediaType.APPLICATION_JSON)
-			.content("{\"action\":\"%s\",\"operator\":\"manager-01\"%s}".formatted(action, noteField)));
+		return mvc.perform(post("/api/v1/loans/" + id + "/actions").with(signedIn()).contentType(MediaType.APPLICATION_JSON)
+			.content("{\"action\":\"%s\"%s}".formatted(action, noteField)));
 	}
 
 	private void inUse(String equipmentId, String purpose, int startedHoursAgo, int endHoursAgo) {

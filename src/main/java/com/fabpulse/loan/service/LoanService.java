@@ -61,7 +61,7 @@ public class LoanService {
 	}
 
 	/** 建立申請，回傳借用編號。 */
-	public long request(LoanRequest request) {
+	public long request(LoanRequest request, String operator) {
 		Instant now = clock.instant();
 		if (!request.plannedEnd().isAfter(request.plannedStart()) || !request.plannedEnd().isAfter(now)) {
 			throw new InvalidRequestException("歸還時間要晚於開始時間，而且不能是過去的時間。");
@@ -78,11 +78,11 @@ public class LoanService {
 
 		EquipmentLoan loan = loanRepository.saveAndFlush(new EquipmentLoan(equipment, request.departmentCode(),
 				request.purpose(), request.reason().strip(), request.plannedStart(), request.plannedEnd()));
-		writeLog(loan, "REQUEST", request.requestedBy(), null, now);
+		writeLog(loan, "REQUEST", operator, null, now);
 		return loan.getId();
 	}
 
-	public void act(long loanId, LoanActionRequest request) {
+	public void act(long loanId, LoanActionRequest request, String operator) {
 		Instant now = clock.instant();
 		Long equipmentId = jdbc.sql("SELECT equipment_id FROM equipment_loan WHERE id = :id")
 			.param("id", loanId)
@@ -108,7 +108,7 @@ public class LoanService {
 		}
 		loan.apply(action, now);
 		loanRepository.flush();
-		writeLog(loan, action.name(), request.operator(), request.note(), now);
+		writeLog(loan, action.name(), operator, request.note(), now);
 	}
 
 	private void requireReadyToStart(EquipmentLoan loan, Equipment equipment, Instant now) {
@@ -161,7 +161,7 @@ public class LoanService {
 				""")
 			.param("loanId", loan.getId())
 			.param("action", action)
-			.param("operator", operator.strip())
+			.param("operator", operator)
 			.param("note", StringUtils.hasText(note) ? note.strip() : null)
 			.param("at", at.atOffset(ZoneOffset.UTC))
 			.update();

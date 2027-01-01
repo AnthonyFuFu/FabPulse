@@ -1,6 +1,7 @@
 package com.fabpulse.material.controller;
 
 import com.fabpulse.common.dto.PageResponse;
+import com.fabpulse.employee.domain.SignedInEmployee;
 import com.fabpulse.material.dto.BlockMaterialRequest;
 import com.fabpulse.material.dto.MaterialQuery;
 import com.fabpulse.material.dto.MaterialResponse;
@@ -8,6 +9,7 @@ import com.fabpulse.material.service.MaterialService;
 
 import jakarta.validation.Valid;
 
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -36,8 +38,9 @@ public class MaterialController {
 	}
 
 	@PostMapping("/{materialLotId}/block")
-	MaterialResponse block(@PathVariable String materialLotId, @Valid @RequestBody BlockMaterialRequest request) {
-		materialService.block(materialLotId, request);
+	MaterialResponse block(@PathVariable String materialLotId, @Valid @RequestBody BlockMaterialRequest request,
+			@AuthenticationPrincipal SignedInEmployee employee) {
+		materialService.block(materialLotId, request, employee.label());
 		return materialService.get(materialLotId);
 	}
 

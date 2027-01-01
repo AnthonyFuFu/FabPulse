@@ -3,6 +3,7 @@ package com.fabpulse.lot.controller;
 import java.util.List;
 
 import com.fabpulse.common.dto.PageResponse;
+import com.fabpulse.employee.domain.SignedInEmployee;
 import com.fabpulse.lot.dto.DisposeLotRequest;
 import com.fabpulse.lot.dto.LotQuery;
 import com.fabpulse.lot.dto.LotResponse;
@@ -14,6 +15,7 @@ import com.fabpulse.lot.service.LotService;
 import jakarta.validation.Valid;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -39,8 +41,8 @@ public class LotController {
 
 	@PostMapping
 	@ResponseStatus(HttpStatus.CREATED)
-	LotResponse release(@Valid @RequestBody ReleaseLotRequest request) {
-		lotService.release(request);
+	LotResponse release(@Valid @RequestBody ReleaseLotRequest request, @AuthenticationPrincipal SignedInEmployee employee) {
+		lotService.release(request, employee.label());
 		return lotService.get(request.lotId());
 	}
 
@@ -60,8 +62,9 @@ public class LotController {
 	}
 
 	@PostMapping("/{lotId}/dispose")
-	LotResponse dispose(@PathVariable String lotId, @Valid @RequestBody DisposeLotRequest request) {
-		lotService.dispose(lotId, request);
+	LotResponse dispose(@PathVariable String lotId, @Valid @RequestBody DisposeLotRequest request,
+			@AuthenticationPrincipal SignedInEmployee employee) {
+		lotService.dispose(lotId, request, employee.label());
 		return lotService.get(lotId);
 	}
 

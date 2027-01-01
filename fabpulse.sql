@@ -267,7 +267,33 @@ CREATE TABLE IF NOT EXISTS equipment_loan_log (
 CREATE INDEX IF NOT EXISTS idx_loan_log ON equipment_loan_log (loan_id, id);
 
 -- ════════════════════════════════════════════════════════════════
--- 五、部門與設備（虛構，設備代碼要與 FabPulseSimulator 的設定一致）
+-- 五、員工與站點負責人資料表
+-- ════════════════════════════════════════════════════════════════
+
+-- 員工表：登入帳號與聯絡方式
+CREATE TABLE IF NOT EXISTS employee (
+    code            VARCHAR(20)  PRIMARY KEY,                                  -- 員工編號，登入時使用
+    name            VARCHAR(50)  NOT NULL,                                     -- 姓名
+    title           VARCHAR(50)  NOT NULL,                                     -- 職稱
+    department_code VARCHAR(20)  NOT NULL REFERENCES department(code),         -- 部門
+    team            CHAR(1)      CHECK (team IN ('A', 'B', 'C', 'D')),         -- 輪班的組別：A、B 日班，C、D 夜班；不輪班是 NULL
+    extension       VARCHAR(10)  NOT NULL UNIQUE,                              -- 分機
+    email           VARCHAR(100) NOT NULL UNIQUE,                              -- 電子郵件
+    password_hash   VARCHAR(100) NOT NULL                                      -- BCrypt 雜湊，不存密碼原文
+);
+
+-- 站點負責表：每一種設備由哪些員工負責
+CREATE TABLE IF NOT EXISTS station_owner (
+    equipment_group VARCHAR(20) NOT NULL REFERENCES equipment_group(code),     -- 站點，等於設備種類
+    employee_code   VARCHAR(20) NOT NULL REFERENCES employee(code),            -- 員工
+    is_lead         BOOLEAN     NOT NULL DEFAULT FALSE,                        -- 是否為站點負責人
+    PRIMARY KEY (equipment_group, employee_code)
+);
+-- 每一站只有一位負責人
+CREATE UNIQUE INDEX IF NOT EXISTS uq_station_lead ON station_owner (equipment_group) WHERE is_lead;
+
+-- ════════════════════════════════════════════════════════════════
+-- 六、部門與設備（虛構，設備代碼要與 FabPulseSimulator 的設定一致）
 -- ════════════════════════════════════════════════════════════════
 
 INSERT INTO department (code, name) VALUES
@@ -311,7 +337,46 @@ INSERT INTO equipment (equipment_code, name, line_id, location) VALUES
 ON CONFLICT DO NOTHING;
 
 -- ════════════════════════════════════════════════════════════════
--- 六、製程流程（要與 FabPulseSimulator 的設定一致）
+-- 七、員工與站點負責人（全部虛構，只在還沒有任何員工時寫入）
+-- ════════════════════════════════════════════════════════════════
+-- 員工編號是 E + 站點順序 + 兩碼流水號，例如 E101 是曝光站的負責人；分機是 6 + 編號的數字。
+-- 每一站有一位負責人，以及四組輪班的作業員。所有帳號的密碼都是 123456，只供展示，正式使用前必須更換。
+
+WITH staff AS (
+    SELECT s.station, p.is_lead, p.team, p.name, p.title, s.no || LPAD(p.no::TEXT, 2, '0') AS number
+    FROM (VALUES
+        -- 站點、負責人、A 組、B 組、C 組、D 組
+        (1, 'LITHO', '陳柏翰', '林雅婷', '黃志偉', '吳佩珊', '許文彬'),
+        (2, 'ETCH', '張育誠', '李佳玲', '王建宏', '蔡宜君', '鄭凱文'),
+        (3, 'WET', '劉彥廷', '謝淑芬', '洪俊傑', '郭怡安', '邱志豪'),
+        (4, 'FURN', '曾冠霖', '廖美惠', '賴明哲', '徐靜怡', '周家榮'),
+        (5, 'IMP', '葉承恩', '蘇婉婷', '莊宗翰', '江雅雯', '呂國華'),
+        (6, 'CVD', '何宇軒', '羅心怡', '高俊宏', '蕭惠如', '潘信宏'),
+        (7, 'PVD', '簡士傑', '朱曉萍', '鍾政達', '彭郁婷', '游家維'),
+        (8, 'CMP', '詹博文', '胡雅琪', '施明宏', '沈佳蓉', '余振宇')
+    ) AS s(no, station, lead, a, b, c, d)
+    CROSS JOIN LATERAL (VALUES
+        (1, true, NULL, s.lead, '設備工程師'),
+        (2, false, 'A', s.a, '作業員'),
+        (3, false, 'B', s.b, '作業員'),
+        (4, false, 'C', s.c, '作業員'),
+        (5, false, 'D', s.d, '作業員')
+    ) AS p(no, is_lead, team, name, title)
+    WHERE NOT EXISTS (SELECT 1 FROM employee)
+), added AS (
+    INSERT INTO employee (code, name, title, department_code, team, extension, email, password_hash)
+    SELECT 'E' || number, staff.name, title, g.department_code, team, '6' || number, 'e' || number || '@fabpulse.example', '$2y$10$/QYbuChVuDfn2kHDCBMK7up5mFfvqTWSpoyxyLK6baFME16nafm8e'
+    FROM staff JOIN equipment_group g ON g.code = staff.station
+    UNION ALL
+    SELECT 'admin', '系統管理員', '系統管理員', 'EE', NULL, '6000', 'admin@fabpulse.example', '$2y$10$/QYbuChVuDfn2kHDCBMK7up5mFfvqTWSpoyxyLK6baFME16nafm8e'
+    WHERE NOT EXISTS (SELECT 1 FROM employee)
+    RETURNING code
+)
+INSERT INTO station_owner (equipment_group, employee_code, is_lead)
+SELECT staff.station, added.code, staff.is_lead FROM staff JOIN added ON added.code = 'E' || staff.number;
+
+-- ════════════════════════════════════════════════════════════════
+-- 八、製程流程（要與 FabPulseSimulator 的設定一致）
 -- ════════════════════════════════════════════════════════════════
 -- 簡化的 CMOS 前段流程；實際的流程有數百步，同一種設備會重複使用很多次。
 -- 哪些步驟有等待時限，依據 docs/fab-scenarios.md 的文獻；分鐘數是配合展示速度的設定，不是真實製程的數值。
@@ -339,7 +404,7 @@ WHERE process_step.standard_minutes IS NULL;
 ALTER TABLE process_step ALTER COLUMN standard_minutes SET NOT NULL;
 
 -- ════════════════════════════════════════════════════════════════
--- 七、示範資料：最近 30 天的警報、事件、狀態歷史、借用與批次
+-- 九、示範資料：最近 30 天的警報、事件、狀態歷史、借用與批次
 -- ════════════════════════════════════════════════════════════════
 -- 全部是虛構內容，時間以執行當下往回推算，事件編號以 demo- 開頭。
 -- 只在還沒有任何事件時寫入，已經收過設備訊息的資料庫不會受影響。

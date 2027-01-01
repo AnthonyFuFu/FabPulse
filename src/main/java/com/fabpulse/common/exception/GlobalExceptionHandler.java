@@ -9,6 +9,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.authentication.InternalAuthenticationServiceException;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -39,13 +42,21 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 		return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, exception.getMessage());
 	}
 
+	/** 沒有登入，或登入的資料不正確；不透露是員工編號還是密碼錯誤。 */
+	@ExceptionHandler(AuthenticationException.class)
+	ProblemDetail handleUnauthenticated(AuthenticationException exception) {
+		return ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED,
+				exception instanceof BadCredentialsException ? "員工編號或密碼不正確。" : "請先登入再操作。");
+	}
+
 	@ExceptionHandler(OptimisticLockingFailureException.class)
 	ProblemDetail handleConcurrentUpdate(OptimisticLockingFailureException exception) {
 		return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, "資料剛被其他人更新，請重新整理後再試。");
 	}
 
-	/** 資料庫中斷是暫時的，回傳 503 讓呼叫端與監控能和程式錯誤分開。 */
-	@ExceptionHandler({ DataAccessResourceFailureException.class, CannotCreateTransactionException.class })
+	/** 資料庫中斷是暫時的（包含登入時查不到帳號資料），回傳 503 讓呼叫端與監控能和程式錯誤分開。 */
+	@ExceptionHandler({ DataAccessResourceFailureException.class, CannotCreateTransactionException.class,
+			InternalAuthenticationServiceException.class })
 	ProblemDetail handleDatabaseUnavailable(Exception exception) {
 		log.warn("Database unavailable: {}", exception.toString());
 		return ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE, "資料庫暫時無法使用，請稍後再試。");

@@ -9,7 +9,6 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
 public record LoanRequest(@NotBlank String equipmentId, @NotBlank String departmentCode, @NotNull LoanPurpose purpose,
-		@NotBlank @Size(max = 500) String reason, @NotNull Instant plannedStart, @NotNull Instant plannedEnd,
-		@NotBlank @Size(max = 100) String requestedBy) {
+		@NotBlank @Size(max = 500) String reason, @NotNull Instant plannedStart, @NotNull Instant plannedEnd) {
 
 }

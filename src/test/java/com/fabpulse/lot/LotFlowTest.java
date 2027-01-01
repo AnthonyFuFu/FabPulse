@@ -1,5 +1,7 @@
 package com.fabpulse.lot;
 
+import static com.fabpulse.support.TestEmployees.OPERATOR;
+import static com.fabpulse.support.TestEmployees.signedIn;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsInAnyOrder;
@@ -159,7 +161,7 @@ class LotFlowTest {
 		mvc.perform(get(LOT_URL)).andExpect(jsonPath("$.status").value("HOLD"));
 
 		dispose("{}").andExpect(status().isBadRequest());
-		String decision = "{\"disposition\":\"SCRAP\",\"disposedBy\":\"operator-01\",\"note\":\"蝕刻過深\"}";
+		String decision = "{\"disposition\":\"SCRAP\",\"note\":\"蝕刻過深\"}";
 		dispose(decision).andExpect(status().isOk())
 			.andExpect(jsonPath("$.status").value("CLOSED"))
 			.andExpect(jsonPath("$.disposition").value("SCRAP"));
@@ -173,7 +175,7 @@ class LotFlowTest {
 	void lotInProcessCannotBeDisposed() throws Exception {
 		started("CVD-01", 3, "CVD-SIN", 0);
 
-		dispose("{\"disposition\":\"SCRAP\",\"disposedBy\":\"a\",\"note\":\"b\"}").andExpect(status().isConflict());
+		dispose("{\"disposition\":\"SCRAP\",\"note\":\"b\"}").andExpect(status().isConflict());
 	}
 
 	@Test
@@ -224,7 +226,7 @@ class LotFlowTest {
 		jdbc.sql("UPDATE lot SET status = 'COMPLETED', completed_at = now() WHERE lot_code = 'LOT-C'").update();
 
 		block("PR-1").andExpect(status().isOk())
-			.andExpect(jsonPath("$.blockedBy").value("operator-01"))
+			.andExpect(jsonPath("$.blockedBy").value(OPERATOR))
 			.andExpect(jsonPath("$.lotCount").value(2))
 			.andExpect(jsonPath("$.unfinishedLotCount").value(1));
 
@@ -255,7 +257,7 @@ class LotFlowTest {
 			.andExpect(jsonPath("$.reworkCount").value(1));
 		mvc.perform(get(LOT_URL + "/reworks"))
 			.andExpect(jsonPath("$[0].holdReason").value("MATERIAL_BLOCKED"))
-			.andExpect(jsonPath("$[0].operator").value("operator-01"));
+			.andExpect(jsonPath("$[0].operator").value(OPERATOR));
 
 		expose("LOT-1", 4, "PR-2", 12);
 		started("ETCH-01", 5, "ETCH-STI", 16);
@@ -298,7 +300,7 @@ class LotFlowTest {
 		release("我的晶片-1").andExpect(status().isCreated())
 			.andExpect(jsonPath("$.status").value("WAITING"))
 			.andExpect(jsonPath("$.currentStepNo").value(1))
-			.andExpect(jsonPath("$.releasedBy").value("operator-01"));
+			.andExpect(jsonPath("$.releasedBy").value(OPERATOR));
 		release("我的晶片-1").andExpect(status().isConflict());
 
 		started("WET-01", 1, "WET-PREOX", 0);
@@ -342,17 +344,17 @@ class LotFlowTest {
 	}
 
 	private ResultActions block(String materialLotId) throws Exception {
-		return mvc.perform(post("/api/v1/materials/{id}/block", materialLotId).contentType(MediaType.APPLICATION_JSON)
-			.content("{\"blockedBy\":\"operator-01\",\"reason\":\"供應商通知\"}"));
+		return mvc.perform(post("/api/v1/materials/{id}/block", materialLotId).with(signedIn()).contentType(MediaType.APPLICATION_JSON)
+			.content("{\"reason\":\"供應商通知\"}"));
 	}
 
 	private ResultActions release(String lotId) throws Exception {
-		return mvc.perform(post("/api/v1/lots").contentType(MediaType.APPLICATION_JSON)
-			.content("{\"lotId\":\"%s\",\"releasedBy\":\"operator-01\"}".formatted(lotId)));
+		return mvc.perform(post("/api/v1/lots").with(signedIn()).contentType(MediaType.APPLICATION_JSON)
+			.content("{\"lotId\":\"%s\"}".formatted(lotId)));
 	}
 
 	private ResultActions rework() throws Exception {
-		return dispose("{\"disposition\":\"REWORK\",\"disposedBy\":\"operator-01\",\"note\":\"去除光阻\"}");
+		return dispose("{\"disposition\":\"REWORK\",\"note\":\"去除光阻\"}");
 	}
 
 	private void started(String equipmentId, int stepNo, String recipe, double minute) {
@@ -400,7 +402,7 @@ class LotFlowTest {
 	}
 
 	private ResultActions dispose(String body) throws Exception {
-		return mvc.perform(post(LOT_URL + "/dispose").contentType(MediaType.APPLICATION_JSON).content(body));
+		return mvc.perform(post(LOT_URL + "/dispose").with(signedIn()).contentType(MediaType.APPLICATION_JSON).content(body));
 	}
 
 }

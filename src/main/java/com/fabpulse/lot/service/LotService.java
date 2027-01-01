@@ -145,25 +145,24 @@ public class LotService {
 	}
 
 	@Transactional
-	public void release(ReleaseLotRequest request) {
+	public void release(ReleaseLotRequest request, String operator) {
 		if (lotRepository.existsByLotCode(request.lotId())) {
 			throw new ConflictException("已經有叫做 " + request.lotId() + " 的批次，請換一個名稱。");
 		}
 		if (lotRepository.countReleasedInProcess() >= properties.maxReleased()) {
 			throw new ConflictException("最多同時投 %d 批，請等前面的完成。".formatted(properties.maxReleased()));
 		}
-		Lot lot = lotRepository.save(Lot.release(request.lotId(), request.releasedBy().strip(), clock.instant()));
+		Lot lot = lotRepository.save(Lot.release(request.lotId(), operator, clock.instant()));
 		events.publishEvent(LotChanged.from(lot));
 	}
 
 	@Transactional
-	public void dispose(String lotCode, DisposeLotRequest request) {
+	public void dispose(String lotCode, DisposeLotRequest request, String operator) {
 		Lot lot = lotRepository.findForUpdate(lotCode).orElseThrow(() -> notFound(lotCode));
 		if (lot.getStatus() != LotStatus.HOLD) {
 			throw new ConflictException(
 					lot.getStatus() == LotStatus.CLOSED ? "這個批次已經判定過了。" : "這個批次沒有被扣留，不需要判定。");
 		}
-		String operator = request.disposedBy().strip();
 		String note = request.note().strip();
 		if (request.disposition() == Disposition.REWORK) {
 			reworkRoute.sendBack(lot, operator, note, clock.instant());

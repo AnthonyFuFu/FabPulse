@@ -126,7 +126,28 @@ class DatabaseScriptTest {
 	}
 
 	@Test
+	void everyStationHasOneLeadAndOneOperatorPerTeam() {
+		assertThat(count("""
+				SELECT count(*) FROM equipment_group g WHERE
+				    (SELECT count(*) FROM station_owner o WHERE o.equipment_group = g.code AND o.is_lead) = 1
+				AND (SELECT count(DISTINCT e.team) FROM station_owner o JOIN employee e ON e.code = o.employee_code
+				     WHERE o.equipment_group = g.code) = 4
+				""")).isEqualTo(8);
+		assertThat(count("SELECT count(*) FROM employee WHERE code = 'admin'")).isOne();
+	}
+
+	@Test
+	void changedStationOwnersAreKept() throws Exception {
+		jdbc.sql("DELETE FROM station_owner WHERE employee_code = 'E102'").update();
+
+		runScript();
+
+		assertThat(count("SELECT count(*) FROM station_owner")).isEqualTo(39);
+	}
+
+	@Test
 	void olderDatabaseIsUpgraded() throws Exception {
+		jdbc.sql("DROP TABLE station_owner, employee").update();
 		jdbc.sql("DROP TABLE lot_rework").update();
 		jdbc.sql("ALTER TABLE lot_step DROP COLUMN material_code").update();
 		jdbc.sql("DROP TABLE material_lot").update();
@@ -148,6 +169,7 @@ class DatabaseScriptTest {
 		// 示範批次補上光阻批號
 		assertThat(count("SELECT count(*) FROM material_lot")).isPositive();
 		assertThat(jdbc.sql("UPDATE lot SET hold_reason = 'MATERIAL_BLOCKED' WHERE status = 'HOLD'").update()).isPositive();
+		assertThat(count("SELECT count(*) FROM station_owner")).isEqualTo(40);
 		assertThat(count("SELECT sum(standard_minutes) FROM process_step")).isEqualTo(1746);
 		assertThat(jdbc.sql("UPDATE alarm SET alarm_type = 'PROCESS_OVERTIME' WHERE id = 1").update()).isOne();
 	}
@@ -195,7 +217,7 @@ class DatabaseScriptTest {
 
 		runScript();
 
-		assertThat(rowCounts()).containsExactly(16L, 1L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L);
+		assertThat(rowCounts()).containsExactly(16L, 1L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 41L);
 	}
 
 	private List<Long> rowCounts() {
@@ -203,7 +225,7 @@ class DatabaseScriptTest {
 				count("SELECT count(*) FROM equipment_status_history"), count("SELECT count(*) FROM alarm"), count("SELECT count(*) FROM lot"),
 				count("SELECT count(*) FROM lot_step"), count("SELECT count(*) FROM equipment_loan"),
 				count("SELECT count(*) FROM equipment_loan_log"), count("SELECT count(*) FROM lot_rework"),
-				count("SELECT count(*) FROM material_lot"));
+				count("SELECT count(*) FROM material_lot"), count("SELECT count(*) FROM employee"));
 	}
 
 	private long count(String sql) {

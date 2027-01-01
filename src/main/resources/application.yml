@@ -29,6 +29,20 @@ spring:
         # 狀態與事件類型只接受文字，不接受列舉的順序編號
         fail-on-numbers-for-enums: true
 
+server:
+  # 依前端 nginx 轉送的標頭判斷原本是不是 HTTPS，是的話登入的 Cookie 會加上 Secure
+  forward-headers-strategy: native
+  servlet:
+    session:
+      # 一個班的長度；登入狀態存在記憶體，後端重新啟動後要再登入一次
+      timeout: 12h
+      tracking-modes: cookie
+      cookie:
+        name: FABPULSE_SESSION
+        http-only: true
+        # 其他網站送來的請求不會帶上登入狀態
+        same-site: strict
+
 management:
   endpoints:
     web:
@@ -93,6 +107,12 @@ fabpulse:
     hour-length: ${LOT_HOUR_LENGTH:10s}
     # 超過標準時間再等這段時間，還沒出站就警告；完成的訊息可能還在路上
     overtime-grace: 10s
+  shift:
+    # 四班二輪，日班 A、B 組與夜班 C、D 組各做二休二；rotation-start 是 A、C 組連續上班兩天的第一天
+    zone: Asia/Taipei
+    day-start: "07:00"
+    night-start: "19:00"
+    rotation-start: 2026-01-01
   wip:
     # 瓶頸站等待與加工中的批次超過這個數量時，建議暫停投片
     bottleneck-limit: 6

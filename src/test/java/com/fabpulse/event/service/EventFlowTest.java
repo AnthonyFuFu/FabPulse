@@ -1,5 +1,7 @@
 package com.fabpulse.event.service;
 
+import static com.fabpulse.support.TestEmployees.OPERATOR;
+import static com.fabpulse.support.TestEmployees.signedIn;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.hasSize;
@@ -127,7 +129,7 @@ class EventFlowTest {
 		resolve().andExpect(status().isConflict()).andExpect(jsonPath("$.detail").value("請先確認處理，再解除警報。"));
 		acknowledge().andExpect(status().isOk())
 			.andExpect(jsonPath("$.status").value("ACKNOWLEDGED"))
-			.andExpect(jsonPath("$.acknowledgedBy").value("operator-01"));
+			.andExpect(jsonPath("$.acknowledgedBy").value(OPERATOR));
 		acknowledge().andExpect(status().isConflict());
 		resolve().andExpect(status().isConflict()).andExpect(jsonPath("$.detail").value("設備 ETCH-01 還沒恢復，不能解除警報。"));
 
@@ -222,11 +224,12 @@ class EventFlowTest {
 	void alarmRequestsAreValidated() throws Exception {
 		mvc.perform(get("/api/v1/alarms/999999")).andExpect(status().isNotFound());
 		mvc.perform(get("/api/v1/alarms/abc")).andExpect(status().isBadRequest());
-		mvc.perform(post("/api/v1/alarms/999999/acknowledge").contentType(MediaType.APPLICATION_JSON)
-			.content("{\"acknowledgedBy\":\" \"}"))
+		mvc.perform(post("/api/v1/alarms/999999/acknowledge").with(signedIn())).andExpect(status().isNotFound());
+		mvc.perform(post("/api/v1/alarms/999999/resolve").with(signedIn()).contentType(MediaType.APPLICATION_JSON)
+			.content("{\"resolutionNote\":\" \"}"))
 			.andExpect(status().isBadRequest())
-			.andExpect(jsonPath("$.errors[0].field").value("acknowledgedBy"));
-		mvc.perform(post("/api/v1/alarms/999999/resolve").contentType(MediaType.APPLICATION_JSON).content("not json"))
+			.andExpect(jsonPath("$.errors[0].field").value("resolutionNote"));
+		mvc.perform(post("/api/v1/alarms/999999/resolve").with(signedIn()).contentType(MediaType.APPLICATION_JSON).content("not json"))
 			.andExpect(status().isBadRequest());
 	}
 
@@ -260,14 +263,12 @@ class EventFlowTest {
 	}
 
 	private ResultActions acknowledge() throws Exception {
-		return mvc.perform(post("/api/v1/alarms/{id}/acknowledge", newestAlarmId())
-			.contentType(MediaType.APPLICATION_JSON)
-			.content("{\"acknowledgedBy\":\"operator-01\"}"));
+		return mvc.perform(post("/api/v1/alarms/{id}/acknowledge", newestAlarmId()).with(signedIn()));
 	}
 
 	private ResultActions resolve() throws Exception {
-		return mvc.perform(post("/api/v1/alarms/{id}/resolve", newestAlarmId()).contentType(MediaType.APPLICATION_JSON)
-			.content("{\"resolvedBy\":\"operator-01\",\"resolutionNote\":\"已更換真空幫浦\"}"));
+		return mvc.perform(post("/api/v1/alarms/{id}/resolve", newestAlarmId()).with(signedIn()).contentType(MediaType.APPLICATION_JSON)
+			.content("{\"resolutionNote\":\"已更換真空幫浦\"}"));
 	}
 
 	private Long newestAlarmId() {

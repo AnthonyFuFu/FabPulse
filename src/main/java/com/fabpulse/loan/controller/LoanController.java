@@ -3,6 +3,7 @@ package com.fabpulse.loan.controller;
 import java.util.List;
 
 import com.fabpulse.common.dto.PageResponse;
+import com.fabpulse.employee.domain.SignedInEmployee;
 import com.fabpulse.loan.dto.DepartmentResponse;
 import com.fabpulse.loan.dto.LoanActionRequest;
 import com.fabpulse.loan.dto.LoanImpact;
@@ -16,6 +17,7 @@ import com.fabpulse.loan.service.LoanService;
 import jakarta.validation.Valid;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -64,13 +66,14 @@ public class LoanController {
 
 	@PostMapping("/loans")
 	@ResponseStatus(HttpStatus.CREATED)
-	LoanResponse request(@Valid @RequestBody LoanRequest request) {
-		return loanQueryService.get(loanService.request(request));
+	LoanResponse request(@Valid @RequestBody LoanRequest request, @AuthenticationPrincipal SignedInEmployee employee) {
+		return loanQueryService.get(loanService.request(request, employee.label()));
 	}
 
 	@PostMapping("/loans/{loanId}/actions")
-	LoanResponse act(@PathVariable long loanId, @Valid @RequestBody LoanActionRequest request) {
-		loanService.act(loanId, request);
+	LoanResponse act(@PathVariable long loanId, @Valid @RequestBody LoanActionRequest request,
+			@AuthenticationPrincipal SignedInEmployee employee) {
+		loanService.act(loanId, request, employee.label());
 		return loanQueryService.get(loanId);
 	}
 

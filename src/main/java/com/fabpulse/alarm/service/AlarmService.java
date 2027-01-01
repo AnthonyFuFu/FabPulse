@@ -7,7 +7,6 @@ import com.fabpulse.alarm.domain.Alarm;
 import com.fabpulse.alarm.domain.AlarmChanged;
 import com.fabpulse.alarm.domain.AlarmStatus;
 import com.fabpulse.alarm.domain.AlarmType;
-import com.fabpulse.alarm.dto.AcknowledgeAlarmRequest;
 import com.fabpulse.alarm.dto.AlarmQuery;
 import com.fabpulse.alarm.dto.AlarmResponse;
 import com.fabpulse.alarm.dto.ResolveAlarmRequest;
@@ -74,19 +73,19 @@ public class AlarmService {
 	}
 
 	@Transactional
-	public AlarmResponse acknowledge(Long id, AcknowledgeAlarmRequest request) {
+	public AlarmResponse acknowledge(Long id, String operator) {
 		Alarm alarm = require(id);
 		if (alarm.getStatus() != AlarmStatus.OPEN) {
 			throw new ConflictException(alarm.getStatus() == AlarmStatus.ACKNOWLEDGED
 					? "這筆警報已經由 %s 確認處理。".formatted(alarm.getAcknowledgedBy()) : "這筆警報已經解除。");
 		}
-		alarm.acknowledge(request.acknowledgedBy().strip(), clock.instant());
+		alarm.acknowledge(operator, clock.instant());
 		events.publishEvent(AlarmChanged.from(alarm));
 		return AlarmResponse.from(alarm);
 	}
 
 	@Transactional
-	public AlarmResponse resolve(Long id, ResolveAlarmRequest request) {
+	public AlarmResponse resolve(Long id, ResolveAlarmRequest request, String operator) {
 		Alarm alarm = require(id);
 		if (alarm.getStatus() == AlarmStatus.OPEN) {
 			throw new ConflictException("請先確認處理，再解除警報。");
@@ -97,7 +96,7 @@ public class AlarmService {
 		if (isStillHappening(alarm)) {
 			throw new ConflictException("設備 %s 還沒恢復，不能解除警報。".formatted(alarm.getEquipment().getEquipmentCode()));
 		}
-		alarm.resolve(request.resolvedBy().strip(), request.resolutionNote().strip(), clock.instant());
+		alarm.resolve(operator, request.resolutionNote().strip(), clock.instant());
 		events.publishEvent(AlarmChanged.from(alarm));
 		return AlarmResponse.from(alarm);
 	}

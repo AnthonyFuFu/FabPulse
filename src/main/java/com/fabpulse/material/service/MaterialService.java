@@ -82,7 +82,7 @@ public class MaterialService {
 
 	/** 重工時換過原料的步驟只看最後一次；已經完成的批次不能扣留，由批次列表查詢。 */
 	@Transactional
-	public void block(String code, BlockMaterialRequest request) {
+	public void block(String code, BlockMaterialRequest request, String operator) {
 		boolean blocked = jdbc.sql("SELECT blocked_at IS NOT NULL FROM material_lot WHERE code = :code FOR UPDATE")
 			.param("code", code)
 			.query(Boolean.class)
@@ -94,7 +94,7 @@ public class MaterialService {
 		Instant now = clock.instant();
 		jdbc.sql("UPDATE material_lot SET blocked_at = :at, blocked_by = :by, block_reason = :reason WHERE code = :code")
 			.param("at", now.atOffset(ZoneOffset.UTC))
-			.param("by", request.blockedBy().strip())
+			.param("by", operator)
 			.param("reason", request.reason().strip())
 			.param("code", code)
 			.update();

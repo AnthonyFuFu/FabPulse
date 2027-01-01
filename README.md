@@ -392,5 +392,5 @@ psql -U postgres -d fabpulse -c "SELECT received_at, reason, detail FROM rejecte
 ## 目前的限制
 
 - 所有示範帳號的密碼相同，也沒有變更密碼、帳號管理與職務權限；模擬器的情境不需要登入就能觸發。
-- 定期回報、感測數值、批次事件與被拒收的訊息只保留 14 天（`fabpulse.event.retention`），每小時清理一次；狀態、警報、批次的加工紀錄與借用紀錄不會刪除。
+- 定期回報、感測數值、批次事件與被拒收的訊息只保留 7 天（`fabpulse.event.retention`），每小時清理一次；狀態、警報、批次的加工紀錄與借用紀錄不會刪除。
 - 後端只使用一個副本，因為 MQTT 的 client ID 是固定的。更新版本時新舊兩個會短暫並存、輪流接收，實測 60 秒沒有遺失訊息。

@@ -28,13 +28,13 @@ class EventCleanerTest {
 
 	@Test
 	void deletesOnlyExpiredPeriodicEventsAndRejectedMessages() {
-		insertEvent("old-heartbeat", "HEARTBEAT", 15);
-		insertEvent("old-metric", "METRIC_REPORTED", 15);
-		insertEvent("old-status", "STATUS_CHANGED", 15);
-		insertEvent("old-alarm", "ALARM_RAISED", 15);
-		insertEvent("recent-heartbeat", "HEARTBEAT", 13);
-		insertRejected("old", 15);
-		insertRejected("recent", 13);
+		insertEvent("old-heartbeat", "HEARTBEAT", 8);
+		insertEvent("old-metric", "METRIC_REPORTED", 8);
+		insertEvent("old-status", "STATUS_CHANGED", 8);
+		insertEvent("old-alarm", "ALARM_RAISED", 8);
+		insertEvent("recent-heartbeat", "HEARTBEAT", 6);
+		insertRejected("old", 8);
+		insertRejected("recent", 6);
 
 		cleaner.deleteExpired();
 
